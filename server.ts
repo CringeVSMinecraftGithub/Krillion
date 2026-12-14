@@ -23,34 +23,45 @@ async function bootstrap() {
   app.use(express.json({ limit: '256kb' }));
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (request, socket, head) => {
+    const pathname = (request.url ?? '').split('?')[0];
+    if (pathname === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  });
   const roomManager = new RoomManager();
 
-  const aliveSockets = new WeakMap<object, boolean>();
+  const missedPongs = new WeakMap<object, number>();
 
   wss.on('connection', (ws) => {
-    aliveSockets.set(ws, true);
+    missedPongs.set(ws, 0);
     ws.on('pong', () => {
-      aliveSockets.set(ws, true);
+      missedPongs.set(ws, 0);
     });
     roomManager.handleConnection(ws);
   });
 
   const heartbeatInterval = setInterval(() => {
     for (const client of wss.clients) {
-      if (aliveSockets.get(client) === false) {
+      const missed = missedPongs.get(client) ?? 0;
+      if (missed >= 3) {
         client.terminate();
         continue;
       }
-      aliveSockets.set(client, false);
+      missedPongs.set(client, missed + 1);
       try {
         client.ping();
       } catch {}
     }
-  }, 10_000);
+  }, 25_000);
 
   wss.on('close', () => {
     clearInterval(heartbeatInterval);
+    roomManager.dispose();
   });
 
   app.get('/api/health', (_req, res) => {
@@ -241,6 +252,7 @@ async function bootstrap() {
       try {
         germanDict.warmup();
       } catch {}
+      void roomManager.warmupFromStorage();
     }, 50);
   });
 }

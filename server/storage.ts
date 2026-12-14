@@ -99,6 +99,12 @@ async function getSqliteDb(): Promise<SqliteDb | null> {
             settings_json TEXT NOT NULL,
             created_at TEXT NOT NULL
           );
+
+          CREATE TABLE IF NOT EXISTS rooms (
+            code TEXT PRIMARY KEY,
+            state_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          );
         `);
         return db;
       } catch {
@@ -141,13 +147,22 @@ function saveFallbackStore(data: FallbackStoreData): void {
   } catch {}
 }
 
-// ==================== ROOM PERSISTENCE (for Serverless HTTP mode & KV) ====================
-const ROOM_TTL_SEC = 60 * 60 * 3; // 3 hours
+// ==================== ROOM PERSISTENCE (SQLite / KV / /tmp fallback) ====================
+const ROOM_TTL_SEC = 60 * 60 * 6; // 6 hours
 
 export async function saveRoomStateJson(code: string, json: string): Promise<void> {
   if (HAS_KV) {
     await kvCommand(['SET', `kt:room:${code}`, json, 'EX', ROOM_TTL_SEC]);
     await kvCommand(['SADD', 'kt:rooms:index', code]);
+    return;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    db.prepare(
+      `INSERT INTO rooms (code, state_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(code) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`
+    ).run(code, json, Date.now());
     return;
   }
   const store = loadFallbackStore();
@@ -159,6 +174,13 @@ export async function loadRoomStateJson(code: string): Promise<string | null> {
   if (HAS_KV) {
     return await kvCommand<string>(['GET', `kt:room:${code}`]);
   }
+  const db = await getSqliteDb();
+  if (db) {
+    const row = db
+      .prepare('SELECT state_json FROM rooms WHERE code = ?')
+      .get(code) as { state_json?: string } | undefined;
+    return row?.state_json ?? null;
+  }
   const store = loadFallbackStore();
   return store.rooms[code] ?? null;
 }
@@ -167,6 +189,11 @@ export async function deleteRoomStateJson(code: string): Promise<void> {
   if (HAS_KV) {
     await kvCommand(['DEL', `kt:room:${code}`]);
     await kvCommand(['SREM', 'kt:rooms:index', code]);
+    return;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    db.prepare('DELETE FROM rooms WHERE code = ?').run(code);
     return;
   }
   const store = loadFallbackStore();
@@ -178,6 +205,14 @@ export async function listStoredRoomCodes(): Promise<string[]> {
   if (HAS_KV) {
     const res = await kvCommand<string[]>(['SMEMBERS', 'kt:rooms:index']);
     return Array.isArray(res) ? res : [];
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    const cutoff = Date.now() - ROOM_TTL_SEC * 1000;
+    const rows = db
+      .prepare('SELECT code FROM rooms WHERE updated_at >= ?')
+      .all(cutoff) as Array<{ code: string }>;
+    return rows.map((r) => r.code);
   }
   const store = loadFallbackStore();
   return Object.keys(store.rooms);

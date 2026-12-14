@@ -18,6 +18,7 @@ import type {
 import { DEFAULT_ROOM_SETTINGS } from '../src/shared/types.ts';
 import {
   deleteRoomStateJson,
+  listStoredRoomCodes,
   loadRoomStateJson,
   recordMatchCompletionAsync,
   recordWordAttemptStatAsync,
@@ -126,16 +127,46 @@ export class RoomManager {
   private rooms: Map<string, InternalRoom> = new Map();
   private socketToPlayer: Map<WebSocket, { roomCode: string; playerId: string }> = new Map();
   private watchdogTimer: NodeJS.Timeout;
+  private idleSweepTimer: NodeJS.Timeout;
 
   constructor() {
     this.watchdogTimer = setInterval(() => {
       this.tickWatchdog();
     }, 350);
     this.watchdogTimer.unref?.();
+
+    this.idleSweepTimer = setInterval(() => {
+      this.sweepExpiredRooms();
+    }, 5 * 60_000);
+    this.idleSweepTimer.unref?.();
+  }
+
+  public async warmupFromStorage(): Promise<void> {
+    try {
+      const codes = await listStoredRoomCodes();
+      for (const code of codes) {
+        await this.ensureRoomLoaded(code);
+      }
+    } catch {}
+  }
+
+  private sweepExpiredRooms(): void {
+    const maxIdleMs = 6 * 60 * 60 * 1000; // 6 hours
+    const now = Date.now();
+    for (const [code, room] of this.rooms.entries()) {
+      const hasConnected = Array.from(room.players.values()).some((p) => p.connected);
+      if (!hasConnected && now - room.updatedAt > maxIdleMs) {
+        this.clearTimers(room);
+        if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
+        this.rooms.delete(code);
+        void deleteRoomStateJson(code);
+      }
+    }
   }
 
   public dispose(): void {
     clearInterval(this.watchdogTimer);
+    clearInterval(this.idleSweepTimer);
     for (const room of this.rooms.values()) {
       this.clearTimers(room);
       if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
@@ -892,12 +923,12 @@ export class RoomManager {
 
     player.connected = false;
     player.ws = undefined;
+    if (player.disconnectTimer) {
+      clearTimeout(player.disconnectTimer);
+      player.disconnectTimer = undefined;
+    }
+    // Never auto-delete players or rooms on socket disconnects; keep room persistent for reconnection
     this.broadcastRoomState(room);
-
-    if (player.disconnectTimer) clearTimeout(player.disconnectTimer);
-    player.disconnectTimer = setTimeout(() => {
-      this.removePlayerFromRoom(room, player.id, false);
-    }, 120_000);
   }
 
   private removePlayerFromRoom(
@@ -931,15 +962,9 @@ export class RoomManager {
       if (explicitLeave) {
         this.rooms.delete(room.code);
         void deleteRoomStateJson(room.code);
-        return;
+      } else {
+        this.persistRoomSnapshot(room);
       }
-      this.persistRoomSnapshot(room);
-      room.cleanupTimer = setTimeout(() => {
-        if (room.players.size === 0) {
-          this.rooms.delete(room.code);
-          void deleteRoomStateJson(room.code);
-        }
-      }, 600_000);
       return;
     }
 
