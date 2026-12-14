@@ -712,6 +712,7 @@ export async function handleStoredRoomAction(params: {
         return { room, wordFeedback: fb };
       }
 
+      const submittedTurnNumber = room.turnNumber;
       const pool = getPromptPool(room);
       const prompt = pool[(room.currentRound - 1) % pool.length];
       const result = await validateWordForPrompt(rawWord, prompt, room.settings);
@@ -724,6 +725,19 @@ export async function handleStoredRoomAction(params: {
         result.points,
         result.rarityTier === 'krillion'
       );
+
+      // Check if turn expired during async validation
+      if (await advanceTimersInRoom(room)) {
+        await saveRoomStateJson(code, JSON.stringify(room));
+        return { room };
+      }
+      if (
+        room.phase !== 'PLAYING' ||
+        room.activePlayerId !== player.id ||
+        room.turnNumber !== submittedTurnNumber
+      ) {
+        return { room };
+      }
 
       if (!result.accepted) {
         player.wrongAttemptsThisRound += 1;

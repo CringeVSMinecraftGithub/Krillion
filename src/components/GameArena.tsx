@@ -79,9 +79,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [shakeKey, setShakeKey] = useState(0);
+  const [isShaking, setIsShaking] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
   const lastTickSecRef = useRef<number | null>(null);
   const prevTurnNumberRef = useRef<number>(0);
   const prevEventIdRef = useRef<number>(0);
@@ -93,9 +94,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
   // Smooth 50ms timer tick for live turn bar
   useEffect(() => {
     if (room.phase !== 'COUNTDOWN' && room.phase !== 'PLAYING') return;
+    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 50);
     return () => window.clearInterval(id);
-  }, [room.phase]);
+  }, [room.phase, room.turnNumber, room.currentRound]);
 
   // Auto-focus input + chime when it becomes my turn
   useEffect(() => {
@@ -108,14 +110,25 @@ export const GameArena: React.FC<GameArenaProps> = ({
     }
   }, [room.phase, isMyTurn, room.turnNumber]);
 
-  // Trigger shake & clear input on wrong attempt during active turn
+  // Trigger visual shake without unmounting input or deleting what user is typing next
   useEffect(() => {
     if (lastWordFeedback && !lastWordFeedback.accepted) {
-      setShakeKey((k) => k + 1);
-      setWordInput('');
-      window.setTimeout(() => inputRef.current?.focus(), 20);
+      setIsShaking(true);
+      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = window.setTimeout(() => {
+        setIsShaking(false);
+      }, 320);
+      if (document.activeElement !== inputRef.current) {
+        inputRef.current?.focus();
+      }
     }
   }, [lastWordFeedback]);
+
+  useEffect(() => {
+    return () => {
+      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+    };
+  }, []);
 
   // Life-lost sound effect on turn events
   useEffect(() => {
@@ -138,6 +151,26 @@ export const GameArena: React.FC<GameArenaProps> = ({
         : room.phase === 'COUNTDOWN' && room.countdownEndsAt
           ? Math.max(0, room.countdownEndsAt - syncedNow)
           : 0;
+
+  const isTimerAtZero = remainingMs <= 0;
+
+  // Safeguard: never allow timer to stay frozen at 0.0s if a WS state packet was delayed
+  useEffect(() => {
+    if (room.phase !== 'PLAYING' && room.phase !== 'COUNTDOWN') return;
+    if (!isTimerAtZero) return;
+
+    const initialSync = window.setTimeout(() => {
+      onSendMessage({ type: 'sync_state' });
+    }, 300);
+    const repeatSync = window.setInterval(() => {
+      onSendMessage({ type: 'sync_state' });
+    }, 900);
+
+    return () => {
+      window.clearTimeout(initialSync);
+      window.clearInterval(repeatSync);
+    };
+  }, [room.phase, room.turnNumber, room.currentRound, isTimerAtZero, onSendMessage]);
 
   const remainingSec = Math.ceil(remainingMs / 1000);
   const remainingFormatted = (remainingMs / 1000).toFixed(1);
@@ -931,9 +964,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
               </div>
             ) : isMyTurn ? (
               <motion.form
-                key={`turn-form-${shakeKey}`}
-                animate={shakeKey > 0 ? { x: [-10, 10, -7, 7, 0] } : {}}
-                transition={{ duration: 0.3 }}
+                key="active-turn-form"
+                animate={isShaking ? { x: [-10, 10, -7, 7, 0] } : { x: 0 }}
+                transition={{ duration: 0.28 }}
                 onSubmit={handleSubmitWord}
                 className="flex flex-col gap-3"
               >

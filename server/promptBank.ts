@@ -75,7 +75,7 @@ const PROMPTS: PromptDefinition[] = [
     commonExamples: ['Vogel', 'Flugzeug', 'Biene', 'Adler'],
     rareExamples: ['Albatros', 'Kolibri', 'Zeppelin'],
     commonWords: ['vogel', 'adler', 'taube', 'ente', 'eule', 'spatz', 'möwe', 'schwan', 'papagei', 'fledermaus', 'biene', 'wespe', 'fliege', 'mücke', 'schmetterling', 'flugzeug', 'hubschrauber', 'helikopter', 'rakete', 'ballon', 'drachen'],
-    mediumWords: ['falke', 'habicht', 'bussard', 'geier', 'rabe', 'krähe', 'elster', 'amsel', 'drossel', 'schwalbe', 'storch', 'reiher', 'kranich', 'flamingo', 'pelikan', 'pinguin? nein', 'hummel', 'hornisse', 'libelle', 'motte', 'maikäfer', 'marienkäfer', 'glühwürmchen', 'heißluftballon', 'zeppelin', 'drohne', 'segelflugzeug', 'gleitschirm', 'fallschirm', 'frisbee', 'bumerang'],
+    mediumWords: ['falke', 'habicht', 'bussard', 'geier', 'rabe', 'krähe', 'elster', 'amsel', 'drossel', 'schwalbe', 'storch', 'reiher', 'kranich', 'flamingo', 'pelikan', 'hummel', 'hornisse', 'libelle', 'motte', 'maikäfer', 'marienkäfer', 'glühwürmchen', 'heißluftballon', 'zeppelin', 'drohne', 'segelflugzeug', 'gleitschirm', 'fallschirm', 'frisbee', 'bumerang'],
     rareWords: ['kolibri', 'albatros', 'tukan', 'kakadu', 'eisvogel', 'specht', 'kuckuck', 'nachtigall', 'rotkehlchen', 'flughund', 'gleithörnchen', 'fliegender fisch', 'luftschiff', 'raumschiff', 'raumfähre', 'paperflieger', 'papierflieger', 'pfeil'],
     krillionWords: ['wanderalbatros', 'mauersegler', 'turmfalke', 'schneeeule', 'pelikan', 'fregattvogel', 'kondor', 'marabu', 'ibis', 'trappe', 'gyrocopter', 'tragschrauber'],
     compoundHeads: ['vogel', 'adler', 'falke', 'eule', 'ente', 'gans', 'taube', 'möwe', 'falter', 'fliege', 'mücke', 'biene', 'wespe', 'flugzeug', 'ballon', 'schiff', 'flieger', 'drachen'],
@@ -126,11 +126,11 @@ const PROMPTS: PromptDefinition[] = [
     commonWords: ['hamburg', 'augsburg', 'salzburg', 'duisburg', 'freiburg', 'würzburg', 'magdeburg', 'regensburg', 'wolfsburg', 'luxemburg'],
     mediumWords: ['oldenburg', 'lüneburg', 'flensburg', 'brandenburg', 'marburg', 'coburg', 'offenburg', 'rothenburg', 'naumburg', 'aschaffenburg', 'quedlinburg', 'straßburg', 'petersburg', 'edinburgh', 'johannesburg', 'göteborg'],
     rareWords: ['neubrandenburg', 'siegburg', 'homburg', 'limburg', 'wasserburg', 'lauenburg', 'bitburg', 'nienburg', 'dillenburg', 'merseburg', 'weißenburg', 'oranienburg', 'blankenburg', 'klosterneuburg', 'wartburg', 'marienburg'],
-    structuralCheck: (word) => {
+    structuralCheck: (word, analysis) => {
       if (!word.toLowerCase().endsWith('burg') || word.length < 6) {
         return { ok: false, reason: `„${word}“ endet nicht auf „-burg“.` };
       }
-      return { ok: true };
+      return { ok: true, rarityOverride: analysis.estimatedBaseRarity };
     },
   },
   {
@@ -145,12 +145,12 @@ const PROMPTS: PromptDefinition[] = [
     rareExamples: ['Quito', 'Bilbao', 'Sapporo'],
     commonWords: ['tokio', 'oslo', 'kairo', 'chicago', 'toronto', 'porto', 'monaco'],
     mediumWords: ['kyoto', 'osaka', 'sapporo', 'palermo', 'bilbao', 'quito', 'santiago', 'montevideo', 'sacramento', 'orlando', 'toledo', 'oviedo', 'como', 'trento', 'rimini', 'taranto'],
-    rareWords: ['aleppo', 'bamako', 'maputo', 'timbuktu', 'lusaka', 'rosario', 'salerno', 'livorno', 'pesaro', 'treviso', 'grosseto', 'brindisi', 'vigo', 'lugo', 'faro', 'funchal', 'hiroshima', 'nagano', 'fukuoka', 'kobe', 'matsumoto', 'kanazawa'],
-    structuralCheck: (word) => {
+    rareWords: ['aleppo', 'bamako', 'maputo', 'rosario', 'salerno', 'livorno', 'pesaro', 'treviso', 'grosseto', 'brindisi', 'vigo', 'lugo', 'faro', 'funchal', 'hiroshima', 'nagano', 'fukuoka', 'kobe', 'matsumoto', 'kanazawa'],
+    structuralCheck: (word, analysis) => {
       if (!word.toLowerCase().endsWith('o') || word.length < 3) {
         return { ok: false, reason: `„${word}“ endet nicht auf „o“.` };
       }
-      return { ok: true };
+      return { ok: true, rarityOverride: analysis.estimatedBaseRarity };
     },
   },
 
@@ -808,9 +808,32 @@ export function selectPromptsForMatch(settings: RoomSettings): PromptDefinition[
 
 export function getTierFromPoints(points: number): RarityTier {
   if (points >= 90) return 'krillion';
-  if (points >= 55) return 'tiefsee';
-  if (points >= 22) return 'schwarm';
+  if (points >= 56) return 'tiefsee';
+  if (points >= 25) return 'schwarm';
   return 'plankton';
+}
+
+function computeTierWordPoints(
+  word: string,
+  list: string[],
+  minPts: number,
+  maxPts: number,
+  analysis: DictionaryAnalysis
+): number {
+  const idx = Math.max(0, list.indexOf(word.toLowerCase()));
+  const listRatio = list.length > 1 ? idx / (list.length - 1) : 0.5;
+  const rareChars = (word.toLowerCase().match(/[qxy]/g) ?? []).length;
+  const specialChars = (word.toLowerCase().match(/[vjßäöü]/g) ?? []).length;
+  const lengthRatio = Math.min(1, Math.max(0, (word.length - 3) / 14));
+  const baseRatio = Math.min(1, Math.max(0, analysis.estimatedBaseRarity / 90));
+  const compoundBoost = analysis.isCompound ? 0.14 : 0;
+  const charBoost = Math.min(0.25, rareChars * 0.1 + specialChars * 0.04);
+
+  const combined = Math.min(
+    1,
+    Math.max(0, listRatio * 0.35 + lengthRatio * 0.32 + baseRatio * 0.25 + compoundBoost + charBoost)
+  );
+  return Math.round(minPts + combined * (maxPts - minPts));
 }
 
 export async function validateWordForPrompt(
@@ -907,7 +930,8 @@ export async function validateWordForPrompt(
   }
 
   if (analysis.isCustomWord) {
-    const pts = adjustPointsForComplexity(75, settings);
+    const customPts = Math.min(92, Math.max(62, 62 + normalized.length * 2));
+    const pts = adjustPointsForComplexity(customPts, settings);
     return buildAccepted(trimmed, normalized, pts, analysis, 'Eigenes Wort akzeptiert!');
   }
 
@@ -924,7 +948,20 @@ export async function validateWordForPrompt(
         reason: check.reason ?? 'Passt nicht zur Regel.',
       };
     }
-    const basePts = check.rarityOverride ?? analysis.estimatedBaseRarity;
+
+    let basePts = check.rarityOverride ?? analysis.estimatedBaseRarity;
+    if (prompt.krillionWords?.includes(lower)) {
+      basePts = computeTierWordPoints(normalized, prompt.krillionWords, 90, 100, analysis);
+    } else if (prompt.rareWords?.includes(lower)) {
+      basePts = computeTierWordPoints(normalized, prompt.rareWords, 58, 86, analysis);
+    } else if (prompt.mediumWords?.includes(lower)) {
+      basePts = computeTierWordPoints(normalized, prompt.mediumWords, 26, 54, analysis);
+    } else if (prompt.commonWords?.includes(lower)) {
+      basePts = computeTierWordPoints(normalized, prompt.commonWords, 8, 23, analysis);
+    } else if (check.rarityOverride !== undefined) {
+      basePts = Math.round(check.rarityOverride * 0.6 + analysis.estimatedBaseRarity * 0.4);
+    }
+
     const pts = adjustPointsForComplexity(basePts, settings);
     return buildAccepted(
       trimmed,
@@ -938,24 +975,28 @@ export async function validateWordForPrompt(
   }
 
   if (prompt.commonWords?.includes(lower)) {
-    const pts = adjustPointsForComplexity(14, settings);
+    const basePts = computeTierWordPoints(normalized, prompt.commonWords, 7, 23, analysis);
+    const pts = adjustPointsForComplexity(basePts, settings);
     return buildAccepted(trimmed, normalized, pts, analysis, 'Klassiker!');
   }
   if (prompt.mediumWords?.includes(lower)) {
-    const pts = adjustPointsForComplexity(38, settings);
+    const basePts = computeTierWordPoints(normalized, prompt.mediumWords, 26, 54, analysis);
+    const pts = adjustPointsForComplexity(basePts, settings);
     return buildAccepted(trimmed, normalized, pts, analysis, 'Starke Antwort!');
   }
   if (prompt.rareWords?.includes(lower)) {
-    const pts = adjustPointsForComplexity(72, settings);
+    const basePts = computeTierWordPoints(normalized, prompt.rareWords, 58, 86, analysis);
+    const pts = adjustPointsForComplexity(basePts, settings);
     return buildAccepted(trimmed, normalized, pts, analysis, 'Seltener Fund!');
   }
   if (prompt.krillionWords?.includes(lower)) {
-    const pts = adjustPointsForComplexity(98, settings);
+    const basePts = computeTierWordPoints(normalized, prompt.krillionWords, 90, 100, analysis);
+    const pts = adjustPointsForComplexity(basePts, settings);
     return buildAccepted(trimmed, normalized, pts, analysis, 'Einer von einer Krillion!');
   }
 
   if (prompt.compoundHeads && prompt.compoundHeads.some((h) => lower.endsWith(h) && lower.length > h.length)) {
-    const basePts = Math.min(92, Math.max(48, analysis.estimatedBaseRarity + 12));
+    const basePts = Math.min(92, Math.max(44, analysis.estimatedBaseRarity + 10));
     const pts = adjustPointsForComplexity(basePts, settings);
     return buildAccepted(trimmed, normalized, pts, analysis, 'Starkes Kompositum!');
   }
@@ -1054,6 +1095,10 @@ function buildAccepted(
 
 export function getCategoryLabel(category: CategoryId): string {
   return CATEGORY_LABELS[category] ?? category;
+}
+
+export function getPromptById(id: string): PromptDefinition | undefined {
+  return PROMPTS.find((p) => p.id === id);
 }
 
 export const ALL_PROMPTS_COUNT = PROMPTS.length;

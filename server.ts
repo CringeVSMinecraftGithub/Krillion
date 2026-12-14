@@ -4,15 +4,6 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { WebSocketServer } from 'ws';
-import {
-  advanceTimersInRoom,
-  buildClientRoomState,
-  createStoredRoom,
-  handleStoredRoomAction,
-  joinStoredRoom,
-  listPublicStoredRooms,
-  type SerializableRoom,
-} from './server/gameCore.ts';
 import { germanDict } from './server/germanDictionary.ts';
 import { ALL_PROMPTS_COUNT } from './server/promptBank.ts';
 import { RoomManager } from './server/roomManager.ts';
@@ -23,10 +14,9 @@ import {
   getRecentMatchesAsync,
   getStorageModeLabel,
   listSavedPresetsAsync,
-  loadRoomStateJson,
   savePresetAsync,
-  saveRoomStateJson,
 } from './server/storage.ts';
+import type { RoomSettings } from './src/shared/types.ts';
 
 async function bootstrap() {
   const app = express();
@@ -75,12 +65,8 @@ async function bootstrap() {
     });
   });
 
-  app.get('/api/rooms', async (_req, res) => {
-    const wsRooms = roomManager.getPublicRooms();
-    const httpRooms = await listPublicStoredRooms();
-    const merged = new Map(httpRooms.map((r) => [r.code, r]));
-    for (const r of wsRooms) merged.set(r.code, r);
-    res.json({ rooms: Array.from(merged.values()) });
+  app.get('/api/rooms', (_req, res) => {
+    res.json({ rooms: roomManager.getPublicRooms() });
   });
 
   app.get('/api/leaderboard', async (_req, res) => {
@@ -133,7 +119,7 @@ async function bootstrap() {
     res.json({ analysis });
   });
 
-  // HTTP Serverless Sync fallback endpoints (for testing/compatibility)
+  // Unified HTTP endpoints sharing live RoomManager state with WebSocket clients
   app.get('/api/game', async (req, res) => {
     const code = String(req.query.code || '').trim().toUpperCase();
     const playerId = String(req.query.playerId || '').trim();
@@ -141,21 +127,16 @@ async function bootstrap() {
       res.status(400).json({ error: 'code und playerId erforderlich.' });
       return;
     }
-    const raw = await loadRoomStateJson(code);
-    if (!raw) {
-      res.status(404).json({ error: 'Raum existiert nicht mehr.' });
+    const result = await roomManager.getRoomStateHttp(code, playerId);
+    if (result.expired) {
+      res.status(404).json({ expired: true, error: result.reason || 'Raum existiert nicht mehr.' });
       return;
     }
-    const room = JSON.parse(raw) as SerializableRoom;
-    const changed = await advanceTimersInRoom(room);
-    if (!room.players[playerId]) {
-      res.json({ kicked: true, reason: 'Du bist nicht mehr im Raum.' });
+    if (result.kicked) {
+      res.json({ kicked: true, reason: result.reason || 'Du bist nicht mehr im Raum.' });
       return;
     }
-    if (changed) {
-      await saveRoomStateJson(code, JSON.stringify(room));
-    }
-    res.json({ state: buildClientRoomState(room, playerId) });
+    res.json({ state: result.state });
   });
 
   app.post('/api/game', async (req, res) => {
@@ -164,45 +145,49 @@ async function bootstrap() {
     const playerToken = String(body.playerToken || '').trim();
 
     if (type === 'create_room') {
-      const { room, playerId } = await createStoredRoom(
+      const state = await roomManager.createRoomHttp(
         String(body.playerName || 'Spieler 1'),
         playerToken,
-        body.settings as Record<string, unknown> | undefined
+        body.settings as Partial<RoomSettings> | undefined
       );
-      res.json({ state: buildClientRoomState(room, playerId) });
+      res.json({ state });
       return;
     }
 
     if (type === 'join_room') {
-      const result = await joinStoredRoom(
+      const result = await roomManager.joinRoomHttp(
         String(body.roomCode || ''),
         String(body.playerName || 'Spieler'),
         playerToken
       );
-      if (result.error || !result.room) {
+      if (result.error || !result.state) {
         res.status(404).json({ error: result.error || 'Raum nicht gefunden.' });
         return;
       }
-      res.json({ state: buildClientRoomState(result.room, playerToken) });
+      res.json({ state: result.state });
       return;
     }
 
     const roomCode = String(body.roomCode || '').trim().toUpperCase();
-    const outcome = await handleStoredRoomAction({
+    const outcome = await roomManager.handleActionHttp({
       roomCode,
-      playerId: playerToken,
+      playerToken,
       action: body,
     });
     if (outcome.left) {
       res.json({ left: true });
       return;
     }
-    if (outcome.error && !outcome.room) {
+    if (outcome.expired) {
+      res.status(404).json({ expired: true, error: outcome.error || 'Raum existiert nicht mehr.' });
+      return;
+    }
+    if (outcome.error && !outcome.state) {
       res.status(400).json({ error: outcome.error });
       return;
     }
     res.json({
-      state: outcome.room ? buildClientRoomState(outcome.room, playerToken) : undefined,
+      state: outcome.state,
       wordFeedback: outcome.wordFeedback,
       error: outcome.error,
     });
@@ -210,12 +195,32 @@ async function bootstrap() {
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    let viteMiddleware: express.RequestHandler | null = null;
+    const viteReady = (async () => {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: process.env.DISABLE_HMR !== 'true' ? { server } : false,
+        },
+        appType: 'spa',
+      });
+      viteMiddleware = vite.middlewares;
+      return vite;
+    })();
+
+    app.use(async (req, res, next) => {
+      if (viteMiddleware) {
+        viteMiddleware(req, res, next);
+        return;
+      }
+      try {
+        const vite = await viteReady;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
     });
-    app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
@@ -232,6 +237,11 @@ async function bootstrap() {
   const port = Number(process.env.PORT) || 3000;
   server.listen(port, '0.0.0.0', () => {
     console.log(`KrillTiefe Server läuft auf http://0.0.0.0:${port}`);
+    setTimeout(() => {
+      try {
+        germanDict.warmup();
+      } catch {}
+    }, 50);
   });
 }
 

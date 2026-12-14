@@ -13,11 +13,19 @@ import type {
   ServerToClientMessage,
   TurnEventNotice,
   TurnWordEntry,
+  WordValidationResult,
 } from '../src/shared/types.ts';
 import { DEFAULT_ROOM_SETTINGS } from '../src/shared/types.ts';
-import { recordMatchCompletionAsync, recordWordAttemptStatAsync } from './storage.ts';
+import {
+  deleteRoomStateJson,
+  loadRoomStateJson,
+  recordMatchCompletionAsync,
+  recordWordAttemptStatAsync,
+  saveRoomStateJson,
+} from './storage.ts';
 import {
   getCategoryLabel,
+  getPromptById,
   selectPromptsForMatch,
   validateWordForPrompt,
   type PromptDefinition,
@@ -88,11 +96,216 @@ interface InternalRoom {
   turnTimer?: NodeJS.Timeout;
   countdownTimer?: NodeJS.Timeout;
   cleanupTimer?: NodeJS.Timeout;
+  updatedAt: number;
+}
+
+interface PersistedRoomSnapshot {
+  code: string;
+  phase: RoomPhase;
+  roundStage: RoundStage;
+  finalCheckPendingIds: string[];
+  settings: RoomSettings;
+  players: Array<Omit<InternalPlayer, 'ws' | 'disconnectTimer'>>;
+  playerOrder: string[];
+  promptIds: string[];
+  customPromptList: PromptDefinition[];
+  currentRound: number;
+  activePlayerId: string | null;
+  turnNumber: number;
+  turnsOnCurrentPrompt: number;
+  usedWordsInRound: TurnWordEntry[];
+  lastTurnEvent?: TurnEventNotice;
+  eventCounter: number;
+  countdownEndsAt?: number;
+  turnEndsAt?: number;
+  pausedRemainingMs?: number;
+  updatedAt: number;
 }
 
 export class RoomManager {
   private rooms: Map<string, InternalRoom> = new Map();
   private socketToPlayer: Map<WebSocket, { roomCode: string; playerId: string }> = new Map();
+  private watchdogTimer: NodeJS.Timeout;
+
+  constructor() {
+    this.watchdogTimer = setInterval(() => {
+      this.tickWatchdog();
+    }, 350);
+    this.watchdogTimer.unref?.();
+  }
+
+  public dispose(): void {
+    clearInterval(this.watchdogTimer);
+    for (const room of this.rooms.values()) {
+      this.clearTimers(room);
+      if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
+      for (const p of room.players.values()) {
+        if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
+      }
+    }
+  }
+
+  private tickWatchdog(): void {
+    for (const room of this.rooms.values()) {
+      this.advanceRoomClock(room);
+    }
+  }
+
+  private advanceRoomClock(room: InternalRoom): boolean {
+    const now = Date.now();
+    if (room.phase === 'COUNTDOWN' && room.countdownEndsAt && now >= room.countdownEndsAt) {
+      if (room.countdownTimer) {
+        clearTimeout(room.countdownTimer);
+        room.countdownTimer = undefined;
+      }
+      room.phase = 'PLAYING';
+      room.countdownEndsAt = undefined;
+      this.startTurn(room);
+      return true;
+    }
+
+    if (room.phase === 'PLAYING' && room.turnEndsAt && now >= room.turnEndsAt + 60) {
+      if (room.turnTimer) {
+        clearTimeout(room.turnTimer);
+        room.turnTimer = undefined;
+      }
+      this.handleTurnTimeout(room);
+      return true;
+    }
+
+    return false;
+  }
+
+  private persistRoomSnapshot(room: InternalRoom): void {
+    room.updatedAt = Date.now();
+    const snapshot: PersistedRoomSnapshot = {
+      code: room.code,
+      phase: room.phase,
+      roundStage: room.roundStage,
+      finalCheckPendingIds: [...room.finalCheckPendingIds],
+      settings: room.settings,
+      players: Array.from(room.players.values()).map((p) => ({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        isHost: p.isHost,
+        connected: p.connected,
+        isReady: p.isReady,
+        lives: p.lives,
+        maxLives: p.maxLives,
+        eliminated: p.eliminated,
+        score: p.score,
+        depthMeters: p.depthMeters,
+        streak: p.streak,
+        roundStatus: p.roundStatus,
+        wrongAttemptsThisRound: p.wrongAttemptsThisRound,
+        correctWordsTotal: p.correctWordsTotal,
+        krillionCount: p.krillionCount,
+        lastWord: p.lastWord,
+        bestSingleWord: p.bestSingleWord,
+        myAcceptedInPrompt: p.myAcceptedInPrompt,
+        lastSubmitAt: p.lastSubmitAt,
+      })),
+      playerOrder: [...room.playerOrder],
+      promptIds: room.prompts.map((p) => p.id),
+      customPromptList: room.prompts.filter((p) => p.category === 'eigene'),
+      currentRound: room.currentRound,
+      activePlayerId: room.activePlayerId,
+      turnNumber: room.turnNumber,
+      turnsOnCurrentPrompt: room.turnsOnCurrentPrompt,
+      usedWordsInRound: [...room.usedWordsInRound],
+      lastTurnEvent: room.lastTurnEvent,
+      eventCounter: room.eventCounter,
+      countdownEndsAt: room.countdownEndsAt,
+      turnEndsAt: room.turnEndsAt,
+      pausedRemainingMs: room.pausedRemainingMs,
+      updatedAt: room.updatedAt,
+    };
+    void saveRoomStateJson(room.code, JSON.stringify(snapshot));
+  }
+
+  private async ensureRoomLoaded(rawCode: string): Promise<InternalRoom | undefined> {
+    const code = rawCode.trim().toUpperCase();
+    if (!code) return undefined;
+    const mem = this.rooms.get(code);
+    if (mem) return mem;
+
+    const raw = await loadRoomStateJson(code);
+    if (!raw) return undefined;
+
+    try {
+      const parsed = JSON.parse(raw) as Partial<PersistedRoomSnapshot>;
+      if (!parsed || !parsed.code || !parsed.players || !Array.isArray(parsed.players)) {
+        return undefined;
+      }
+
+      const customMap = new Map<string, PromptDefinition>(
+        (parsed.customPromptList ?? []).map((p) => [p.id, p])
+      );
+      const prompts: PromptDefinition[] = [];
+      for (const pid of parsed.promptIds ?? []) {
+        const builtIn = getPromptById(pid) ?? customMap.get(pid);
+        if (builtIn) prompts.push(builtIn);
+      }
+
+      const playersMap = new Map<string, InternalPlayer>();
+      for (const p of parsed.players) {
+        playersMap.set(p.id, {
+          ...p,
+          connected: false,
+        });
+      }
+
+      const room: InternalRoom = {
+        code: parsed.code,
+        phase: parsed.phase ?? 'LOBBY',
+        roundStage: parsed.roundStage ?? 'NORMAL',
+        finalCheckPendingIds: parsed.finalCheckPendingIds ?? [],
+        settings: this.mergeSettings(DEFAULT_ROOM_SETTINGS, parsed.settings ?? {}),
+        players: playersMap,
+        playerOrder: parsed.playerOrder ?? Array.from(playersMap.keys()),
+        prompts: prompts.length > 0 ? prompts : selectPromptsForMatch(DEFAULT_ROOM_SETTINGS),
+        currentRound: parsed.currentRound ?? 0,
+        activePlayerId: parsed.activePlayerId ?? null,
+        turnNumber: parsed.turnNumber ?? 0,
+        turnsOnCurrentPrompt: parsed.turnsOnCurrentPrompt ?? 0,
+        usedWordsInRound: parsed.usedWordsInRound ?? [],
+        usedWordsLowerSet: new Set(
+          (parsed.usedWordsInRound ?? []).map((w) => w.word.toLowerCase())
+        ),
+        lastTurnEvent: parsed.lastTurnEvent,
+        eventCounter: parsed.eventCounter ?? 1,
+        countdownEndsAt: parsed.countdownEndsAt,
+        turnEndsAt: parsed.turnEndsAt,
+        pausedRemainingMs: parsed.pausedRemainingMs,
+        updatedAt: parsed.updatedAt ?? Date.now(),
+      };
+
+      this.rooms.set(code, room);
+
+      // Re-arm active timers if restored mid-countdown or mid-turn
+      const now = Date.now();
+      if (room.phase === 'COUNTDOWN' && room.countdownEndsAt) {
+        const delay = Math.max(0, room.countdownEndsAt - now);
+        room.countdownTimer = setTimeout(() => {
+          if (room.phase !== 'COUNTDOWN') return;
+          room.phase = 'PLAYING';
+          room.countdownEndsAt = undefined;
+          this.startTurn(room);
+        }, delay);
+      } else if (room.phase === 'PLAYING' && room.turnEndsAt) {
+        const delay = Math.max(0, room.turnEndsAt - now);
+        room.turnTimer = setTimeout(() => {
+          this.handleTurnTimeout(room);
+        }, delay);
+      }
+
+      this.advanceRoomClock(room);
+      return room;
+    } catch {
+      return undefined;
+    }
+  }
 
   public getPublicRooms(): PublicRoomListing[] {
     const list: PublicRoomListing[] = [];
@@ -140,12 +353,12 @@ export class RoomManager {
     }
 
     if (msg.type === 'create_room') {
-      this.createRoom(ws, msg.playerName, msg.playerToken, msg.settings);
+      await this.createRoom(ws, msg.playerName, msg.playerToken, msg.settings);
       return;
     }
 
     if (msg.type === 'join_room') {
-      this.joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken);
+      await this.joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken);
       return;
     }
 
@@ -155,15 +368,36 @@ export class RoomManager {
       return;
     }
 
-    const room = this.rooms.get(session.roomCode);
+    const room = await this.ensureRoomLoaded(session.roomCode);
     if (!room) {
       this.socketToPlayer.delete(ws);
-      this.send(ws, { type: 'error', message: 'Raum existiert nicht mehr.' });
+      this.send(ws, {
+        type: 'room_expired',
+        code: session.roomCode,
+        reason: 'Dieser Spielraum ist nicht mehr aktiv.',
+      });
       return;
     }
 
     const player = room.players.get(session.playerId);
-    if (!player) return;
+    if (!player) {
+      this.socketToPlayer.delete(ws);
+      this.send(ws, {
+        type: 'room_expired',
+        code: session.roomCode,
+        reason: 'Du bist nicht mehr in diesem Spielraum.',
+      });
+      return;
+    }
+
+    if (msg.type === 'sync_state') {
+      this.advanceRoomClock(room);
+      this.send(ws, {
+        type: 'room_state',
+        state: this.buildRoomStateForPlayer(room, player.id),
+      });
+      return;
+    }
 
     switch (msg.type) {
       case 'leave_room':
@@ -249,20 +483,248 @@ export class RoomManager {
     }
   }
 
-  private createRoom(
+  // ==================== UNIFIED HTTP API METHODS ====================
+
+  public async createRoomHttp(
+    rawName: string,
+    playerToken: string,
+    partialSettings?: Partial<RoomSettings>
+  ): Promise<RoomStatePayload> {
+    const { room, playerId } = await this.createRoomInternal(
+      undefined,
+      rawName,
+      playerToken,
+      partialSettings
+    );
+    return this.buildRoomStateForPlayer(room, playerId);
+  }
+
+  public async joinRoomHttp(
+    rawCode: string,
+    rawName: string,
+    playerToken: string
+  ): Promise<{ state?: RoomStatePayload; error?: string }> {
+    const code = rawCode.trim().toUpperCase();
+    const room = await this.ensureRoomLoaded(code);
+    if (!room) {
+      return { error: `Raum „${code}“ nicht gefunden.` };
+    }
+    const existing = room.players.get(playerToken);
+    if (existing) {
+      if (existing.disconnectTimer) {
+        clearTimeout(existing.disconnectTimer);
+        existing.disconnectTimer = undefined;
+      }
+      existing.connected = true;
+      const cleanName = this.sanitizeName(rawName);
+      if (cleanName) existing.name = cleanName;
+      this.advanceRoomClock(room);
+      this.broadcastRoomState(room);
+      return { state: this.buildRoomStateForPlayer(room, existing.id) };
+    }
+
+    if (room.players.size >= room.settings.maxPlayers) {
+      return { error: 'Raum ist voll.' };
+    }
+
+    const player = this.addNewPlayerToRoom(room, rawName, playerToken, undefined);
+    this.broadcastEvent(room, `${player.name} ist beigetreten.`, 'info');
+    this.broadcastRoomState(room);
+    return { state: this.buildRoomStateForPlayer(room, player.id) };
+  }
+
+  public async getRoomStateHttp(
+    rawCode: string,
+    playerId: string
+  ): Promise<{
+    state?: RoomStatePayload;
+    kicked?: boolean;
+    expired?: boolean;
+    reason?: string;
+  }> {
+    const code = rawCode.trim().toUpperCase();
+    const room = await this.ensureRoomLoaded(code);
+    if (!room) {
+      return { expired: true, reason: 'Raum existiert nicht mehr.' };
+    }
+    this.advanceRoomClock(room);
+    const player = room.players.get(playerId);
+    if (!player) {
+      return { kicked: true, reason: 'Du bist nicht mehr im Raum.' };
+    }
+    if (player.disconnectTimer) {
+      clearTimeout(player.disconnectTimer);
+      player.disconnectTimer = undefined;
+    }
+    player.connected = true;
+    return { state: this.buildRoomStateForPlayer(room, playerId) };
+  }
+
+  public async handleActionHttp(params: {
+    roomCode: string;
+    playerToken: string;
+    action: Record<string, unknown>;
+  }): Promise<{
+    state?: RoomStatePayload;
+    wordFeedback?: WordValidationResult;
+    error?: string;
+    left?: boolean;
+    expired?: boolean;
+  }> {
+    const code = params.roomCode.trim().toUpperCase();
+    const room = await this.ensureRoomLoaded(code);
+    if (!room) {
+      return { expired: true, error: 'Dieser Spielraum existiert nicht mehr.' };
+    }
+    this.advanceRoomClock(room);
+
+    const player = room.players.get(params.playerToken);
+    if (!player) {
+      return { expired: true, error: 'Du bist nicht mehr in diesem Raum.' };
+    }
+    if (player.disconnectTimer) {
+      clearTimeout(player.disconnectTimer);
+      player.disconnectTimer = undefined;
+    }
+    player.connected = true;
+
+    const type = String(params.action.type || '');
+    switch (type) {
+      case 'sync_state':
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'leave_room':
+        this.removePlayerFromRoom(room, player.id, true);
+        return { left: true };
+
+      case 'update_name': {
+        const clean = this.sanitizeName(String(params.action.name || ''));
+        if (clean) {
+          player.name = clean;
+          this.broadcastRoomState(room);
+        }
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+      }
+
+      case 'toggle_ready':
+        if (room.phase === 'LOBBY') {
+          player.isReady = !player.isReady;
+          this.broadcastRoomState(room);
+        }
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'update_settings':
+        if (!player.isHost) {
+          return {
+            state: this.buildRoomStateForPlayer(room, player.id),
+            error: 'Nur der Host darf Einstellungen ändern.',
+          };
+        }
+        if (room.phase !== 'LOBBY') {
+          return {
+            state: this.buildRoomStateForPlayer(room, player.id),
+            error: 'Einstellungen nur in der Lobby änderbar.',
+          };
+        }
+        room.settings = this.mergeSettings(
+          room.settings,
+          (params.action.settings as Partial<RoomSettings>) ?? {}
+        );
+        this.broadcastRoomState(room);
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'start_game':
+        if (!player.isHost) {
+          return {
+            state: this.buildRoomStateForPlayer(room, player.id),
+            error: 'Nur der Host kann starten.',
+          };
+        }
+        this.startMatch(room);
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'pause_game':
+        if (player.isHost) this.pauseMatch(room);
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'resume_game':
+        if (player.isHost) this.resumeMatch(room);
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'end_round_early':
+        if (player.isHost && (room.phase === 'PLAYING' || room.phase === 'PAUSED')) {
+          if (!this.advancePrompt(room)) {
+            this.finishMatch(room);
+          } else {
+            this.startTurn(room);
+          }
+        }
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'end_game':
+        if (player.isHost) this.finishMatch(room);
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'restart_lobby':
+        if (player.isHost) this.resetToLobby(room);
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+
+      case 'kick_player': {
+        const targetId = String(params.action.targetPlayerId || '');
+        if (player.isHost && targetId && targetId !== player.id) {
+          this.kickPlayer(room, targetId);
+        }
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+      }
+
+      case 'submit_word': {
+        const wordFeedback = await this.handleWordSubmission(
+          room,
+          player,
+          String(params.action.word || ''),
+          true
+        );
+        return {
+          state: this.buildRoomStateForPlayer(room, player.id),
+          wordFeedback,
+        };
+      }
+    }
+
+    return { state: this.buildRoomStateForPlayer(room, player.id) };
+  }
+
+  // ==================== CORE ROOM LIFECYCLE ====================
+
+  private async createRoom(
     ws: WebSocket,
     rawName: string,
     playerToken: string,
     partialSettings?: Partial<RoomSettings>
-  ): void {
+  ): Promise<void> {
     const prev = this.socketToPlayer.get(ws);
     if (prev) {
       const prevRoom = this.rooms.get(prev.roomCode);
       if (prevRoom) this.removePlayerFromRoom(prevRoom, prev.playerId, true);
     }
+    const { room, playerId } = await this.createRoomInternal(
+      ws,
+      rawName,
+      playerToken,
+      partialSettings
+    );
+    this.socketToPlayer.set(ws, { roomCode: room.code, playerId });
+    this.broadcastRoomState(room);
+  }
 
+  private async createRoomInternal(
+    ws: WebSocket | undefined,
+    rawName: string,
+    playerToken: string,
+    partialSettings?: Partial<RoomSettings>
+  ): Promise<{ room: InternalRoom; playerId: string }> {
     let code = generateRoomCode();
-    while (this.rooms.has(code)) {
+    while (this.rooms.has(code) || (await loadRoomStateJson(code))) {
       code = generateRoomCode();
     }
 
@@ -307,67 +769,29 @@ export class RoomManager {
       usedWordsInRound: [],
       usedWordsLowerSet: new Set(),
       eventCounter: 1,
+      updatedAt: Date.now(),
     };
 
     this.rooms.set(code, room);
-    this.socketToPlayer.set(ws, { roomCode: code, playerId });
-    this.broadcastRoomState(room);
+    this.persistRoomSnapshot(room);
+    return { room, playerId };
   }
 
-  private joinRoom(
-    ws: WebSocket,
-    rawCode: string,
+  private addNewPlayerToRoom(
+    room: InternalRoom,
     rawName: string,
-    playerToken: string
-  ): void {
-    const code = rawCode.trim().toUpperCase();
-    const room = this.rooms.get(code);
-    if (!room) {
-      this.send(ws, { type: 'error', message: `Raum „${code}“ nicht gefunden.` });
-      return;
-    }
-
-    const existing = room.players.get(playerToken);
-    if (existing) {
-      if (existing.disconnectTimer) {
-        clearTimeout(existing.disconnectTimer);
-        existing.disconnectTimer = undefined;
-      }
-      if (existing.ws && existing.ws !== ws) {
-        this.socketToPlayer.delete(existing.ws);
-      }
-      existing.ws = ws;
-      existing.connected = true;
-      const cleanName = this.sanitizeName(rawName);
-      if (cleanName) existing.name = cleanName;
-
-      this.socketToPlayer.set(ws, { roomCode: code, playerId: existing.id });
-      this.broadcastEvent(room, `${existing.name} ist zurück.`, 'info');
-      this.broadcastRoomState(room);
-      return;
-    }
-
-    if (room.players.size >= room.settings.maxPlayers) {
-      this.send(ws, { type: 'error', message: 'Raum ist voll.' });
-      return;
-    }
-
-    const prev = this.socketToPlayer.get(ws);
-    if (prev && prev.roomCode !== code) {
-      const prevRoom = this.rooms.get(prev.roomCode);
-      if (prevRoom) this.removePlayerFromRoom(prevRoom, prev.playerId, true);
-    }
-
+    playerToken: string,
+    ws: WebSocket | undefined
+  ): InternalPlayer {
     const usedColors = new Set(Array.from(room.players.values()).map((p) => p.color));
     const availableColor =
       PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
       PLAYER_COLORS[room.players.size % PLAYER_COLORS.length];
 
     const playerId = playerToken || generateRoomCode();
-    const playerName =
-      this.sanitizeName(rawName) || `Spieler ${room.players.size + 1}`;
-
+    const playerName = this.sanitizeName(rawName) || `Spieler ${room.players.size + 1}`;
     const isMidGame = room.phase !== 'LOBBY';
+
     const player: InternalPlayer = {
       id: playerId,
       name: playerName,
@@ -396,7 +820,59 @@ export class RoomManager {
       clearTimeout(room.cleanupTimer);
       room.cleanupTimer = undefined;
     }
-    this.socketToPlayer.set(ws, { roomCode: code, playerId });
+    return player;
+  }
+
+  private async joinRoom(
+    ws: WebSocket,
+    rawCode: string,
+    rawName: string,
+    playerToken: string
+  ): Promise<void> {
+    const code = rawCode.trim().toUpperCase();
+    const room = await this.ensureRoomLoaded(code);
+    if (!room) {
+      this.send(ws, { type: 'error', message: `Raum „${code}“ nicht gefunden.` });
+      return;
+    }
+
+    const existing = room.players.get(playerToken);
+    if (existing) {
+      const wasDisconnected = !existing.connected && !existing.ws;
+      if (existing.disconnectTimer) {
+        clearTimeout(existing.disconnectTimer);
+        existing.disconnectTimer = undefined;
+      }
+      if (existing.ws && existing.ws !== ws) {
+        this.socketToPlayer.delete(existing.ws);
+      }
+      existing.ws = ws;
+      existing.connected = true;
+      const cleanName = this.sanitizeName(rawName);
+      if (cleanName) existing.name = cleanName;
+
+      this.socketToPlayer.set(ws, { roomCode: code, playerId: existing.id });
+      this.advanceRoomClock(room);
+      if (wasDisconnected) {
+        this.broadcastEvent(room, `${existing.name} ist zurück.`, 'info');
+      }
+      this.broadcastRoomState(room);
+      return;
+    }
+
+    if (room.players.size >= room.settings.maxPlayers) {
+      this.send(ws, { type: 'error', message: 'Raum ist voll.' });
+      return;
+    }
+
+    const prev = this.socketToPlayer.get(ws);
+    if (prev && prev.roomCode !== code) {
+      const prevRoom = this.rooms.get(prev.roomCode);
+      if (prevRoom) this.removePlayerFromRoom(prevRoom, prev.playerId, true);
+    }
+
+    const player = this.addNewPlayerToRoom(room, rawName, playerToken, ws);
+    this.socketToPlayer.set(ws, { roomCode: code, playerId: player.id });
     this.broadcastEvent(room, `${player.name} ist beigetreten.`, 'info');
     this.broadcastRoomState(room);
   }
@@ -421,7 +897,7 @@ export class RoomManager {
     if (player.disconnectTimer) clearTimeout(player.disconnectTimer);
     player.disconnectTimer = setTimeout(() => {
       this.removePlayerFromRoom(room, player.id, false);
-    }, 90_000);
+    }, 120_000);
   }
 
   private removePlayerFromRoom(
@@ -452,11 +928,18 @@ export class RoomManager {
 
     if (room.players.size === 0) {
       this.clearTimers(room);
+      if (explicitLeave) {
+        this.rooms.delete(room.code);
+        void deleteRoomStateJson(room.code);
+        return;
+      }
+      this.persistRoomSnapshot(room);
       room.cleanupTimer = setTimeout(() => {
         if (room.players.size === 0) {
           this.rooms.delete(room.code);
+          void deleteRoomStateJson(room.code);
         }
-      }, 60_000);
+      }, 600_000);
       return;
     }
 
@@ -672,6 +1155,11 @@ export class RoomManager {
 
   private handleTurnTimeout(room: InternalRoom): void {
     if (room.phase !== 'PLAYING' || !room.activePlayerId) return;
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = undefined;
+    }
+
     const active = room.players.get(room.activePlayerId);
     if (!active) {
       this.startTurn(room);
@@ -814,56 +1302,69 @@ export class RoomManager {
   private async handleWordSubmission(
     room: InternalRoom,
     player: InternalPlayer,
-    rawWord: string
-  ): Promise<void> {
-    if (room.phase !== 'PLAYING') return;
+    rawWord: string,
+    viaHttp = false
+  ): Promise<WordValidationResult | undefined> {
+    if (room.phase !== 'PLAYING') return undefined;
 
     if (room.activePlayerId !== player.id) {
-      this.send(player.ws, {
-        type: 'word_feedback',
-        result: {
-          accepted: false,
-          word: rawWord,
-          normalizedWord: rawWord,
-          rarityTier: 'ungueltig',
-          points: 0,
-          depthMeters: 0,
-          reason: 'Warte kurz – du bist gerade nicht am Zug!',
-        },
-      });
-      return;
+      const fb: WordValidationResult = {
+        accepted: false,
+        word: rawWord,
+        normalizedWord: rawWord,
+        rarityTier: 'ungueltig',
+        points: 0,
+        depthMeters: 0,
+        reason: 'Warte kurz – du bist gerade nicht am Zug!',
+      };
+      if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result: fb });
+      return fb;
     }
 
     const now = Date.now();
-    if (now - player.lastSubmitAt < 180) return;
+    if (now - player.lastSubmitAt < 140) return undefined;
     player.lastSubmitAt = now;
 
     const clean = rawWord.trim();
-    if (!clean) return;
+    if (!clean) return undefined;
 
     // Prevent repeating any word already accepted in this prompt
     const lower = clean.toLowerCase();
     if (room.usedWordsLowerSet.has(lower)) {
       player.wrongAttemptsThisRound += 1;
-      this.send(player.ws, {
-        type: 'word_feedback',
-        result: {
-          accepted: false,
-          word: clean,
-          normalizedWord: clean,
-          rarityTier: 'ungueltig',
-          points: 0,
-          depthMeters: 0,
-          reason: `„${clean}“ wurde in dieser Runde schon genannt – nimm ein anderes!`,
-        },
-      });
-      return;
+      const fb: WordValidationResult = {
+        accepted: false,
+        word: clean,
+        normalizedWord: clean,
+        rarityTier: 'ungueltig',
+        points: 0,
+        depthMeters: 0,
+        reason: `„${clean}“ wurde in dieser Runde schon genannt – nimm ein anderes!`,
+      };
+      if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result: fb });
+      return fb;
     }
 
+    const submittedTurnNumber = room.turnNumber;
     const prompt = room.prompts[(room.currentRound - 1) % room.prompts.length];
-    if (!prompt) return;
+    if (!prompt) return undefined;
 
-    const result = await validateWordForPrompt(clean, prompt, room.settings);
+    let result: WordValidationResult;
+    try {
+      result = await validateWordForPrompt(clean, prompt, room.settings);
+    } catch {
+      const fb: WordValidationResult = {
+        accepted: false,
+        word: clean,
+        normalizedWord: clean,
+        rarityTier: 'ungueltig',
+        points: 0,
+        depthMeters: 0,
+        reason: 'Prüfung fehlgeschlagen – versuch ein anderes Wort!',
+      };
+      if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result: fb });
+      return fb;
+    }
 
     await recordWordAttemptStatAsync(
       player.id,
@@ -874,34 +1375,37 @@ export class RoomManager {
       result.rarityTier === 'krillion'
     );
 
+    // Re-check phase & turn in case timer expired or turn advanced during async check
+    this.advanceRoomClock(room);
+    if (
+      room.phase !== 'PLAYING' ||
+      room.activePlayerId !== player.id ||
+      room.turnNumber !== submittedTurnNumber
+    ) {
+      return undefined;
+    }
+
     if (!result.accepted) {
       // Wrong answer: player stays active and can keep typing until time runs out!
       player.wrongAttemptsThisRound += 1;
-      this.send(player.ws, { type: 'word_feedback', result });
-      return;
-    }
-
-    // Re-check phase in case timer expired during async check
-    if (room.phase !== 'PLAYING' || room.activePlayerId !== player.id) {
-      return;
+      if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result });
+      return result;
     }
 
     const normalizedLower = result.normalizedWord.toLowerCase();
     if (room.usedWordsLowerSet.has(normalizedLower)) {
       player.wrongAttemptsThisRound += 1;
-      this.send(player.ws, {
-        type: 'word_feedback',
-        result: {
-          accepted: false,
-          word: clean,
-          normalizedWord: result.normalizedWord,
-          rarityTier: 'ungueltig',
-          points: 0,
-          depthMeters: 0,
-          reason: `„${result.normalizedWord}“ wurde schon genannt – nimm ein anderes!`,
-        },
-      });
-      return;
+      const dupFb: WordValidationResult = {
+        accepted: false,
+        word: clean,
+        normalizedWord: result.normalizedWord,
+        rarityTier: 'ungueltig',
+        points: 0,
+        depthMeters: 0,
+        reason: `„${result.normalizedWord}“ wurde schon genannt – nimm ein anderes!`,
+      };
+      if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result: dupFb });
+      return dupFb;
     }
 
     // Accepted! Clear timer immediately and pass turn to next player!
@@ -959,7 +1463,7 @@ export class RoomManager {
       autoCorrectedFrom: result.autoCorrectedFrom,
     };
 
-    this.send(player.ws, { type: 'word_feedback', result });
+    if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result });
 
     // Same-question rule: stay on current prompt in NORMAL; in FINAL_CHECK, advance queue then change prompt!
     if (room.roundStage === 'FINAL_CHECK') {
@@ -975,19 +1479,20 @@ export class RoomManager {
         const alive = this.getAlivePlayers(room);
         if ((room.players.size >= 2 && alive.length <= 1) || alive.length === 0) {
           this.finishMatch(room);
-          return;
+          return result;
         }
         const hasMore = this.advancePrompt(room);
         if (!hasMore) {
           this.finishMatch(room);
-          return;
+          return result;
         }
         this.startTurn(room);
       }
-      return;
+      return result;
     }
 
     this.startTurn(room);
+    return result;
   }
 
   private finishMatch(room: InternalRoom): void {
@@ -1058,7 +1563,7 @@ export class RoomManager {
     this.broadcastRoomState(room);
   }
 
-  private broadcastRoomState(room: InternalRoom): void {
+  private buildRoomStateForPlayer(room: InternalRoom, playerId: string): RoomStatePayload {
     const orderedPlayers = room.playerOrder
       .map((pid) => room.players.get(pid))
       .filter((p): p is InternalPlayer => Boolean(p));
@@ -1112,34 +1617,41 @@ export class RoomManager {
         ? sortedForWinner[0]
         : undefined;
 
+    const me = room.players.get(playerId);
+
+    return {
+      code: room.code,
+      phase: room.phase,
+      roundStage: room.roundStage,
+      finalCheckPendingIds: room.finalCheckPendingIds,
+      settings: room.settings,
+      players: publicPlayers,
+      myPlayerId: playerId,
+      activePlayerId: room.activePlayerId,
+      turnNumber: room.turnNumber,
+      turnsOnCurrentPrompt: room.turnsOnCurrentPrompt,
+      currentRound: room.currentRound,
+      countdownEndsAt: room.countdownEndsAt,
+      roundEndsAt: room.turnEndsAt,
+      turnEndsAt: room.turnEndsAt,
+      pausedRemainingMs: room.pausedRemainingMs,
+      currentPrompt,
+      usedWordsInRound: room.usedWordsInRound.slice(-14),
+      lastTurnEvent: room.lastTurnEvent,
+      myAcceptedAnswers: me?.myAcceptedInPrompt ?? [],
+      gameWinner,
+      serverTime: Date.now(),
+    };
+  }
+
+  private broadcastRoomState(room: InternalRoom): void {
+    this.persistRoomSnapshot(room);
     for (const player of room.players.values()) {
       if (!player.ws) continue;
-
-      const state: RoomStatePayload = {
-        code: room.code,
-        phase: room.phase,
-        roundStage: room.roundStage,
-        finalCheckPendingIds: room.finalCheckPendingIds,
-        settings: room.settings,
-        players: publicPlayers,
-        myPlayerId: player.id,
-        activePlayerId: room.activePlayerId,
-        turnNumber: room.turnNumber,
-        turnsOnCurrentPrompt: room.turnsOnCurrentPrompt,
-        currentRound: room.currentRound,
-        countdownEndsAt: room.countdownEndsAt,
-        roundEndsAt: room.turnEndsAt,
-        turnEndsAt: room.turnEndsAt,
-        pausedRemainingMs: room.pausedRemainingMs,
-        currentPrompt,
-        usedWordsInRound: room.usedWordsInRound.slice(-14),
-        lastTurnEvent: room.lastTurnEvent,
-        myAcceptedAnswers: player.myAcceptedInPrompt,
-        gameWinner,
-        serverTime: Date.now(),
-      };
-
-      this.send(player.ws, { type: 'room_state', state });
+      this.send(player.ws, {
+        type: 'room_state',
+        state: this.buildRoomStateForPlayer(room, player.id),
+      });
     }
   }
 

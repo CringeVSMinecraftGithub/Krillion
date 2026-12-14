@@ -20,7 +20,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
     const raw = await loadRoomStateJson(code);
     if (!raw) {
-      sendJson(res, 404, { error: 'Raum existiert nicht mehr.' });
+      sendJson(res, 404, { expired: true, error: 'Raum existiert nicht mehr.' });
       return;
     }
 

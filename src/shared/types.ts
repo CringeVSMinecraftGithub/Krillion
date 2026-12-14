@@ -315,6 +315,7 @@ export type ClientToServerMessage =
   | { type: 'restart_lobby' }
   | { type: 'kick_player'; targetPlayerId: string }
   | { type: 'submit_word'; word: string }
+  | { type: 'sync_state' }
   | { type: 'ping'; ts: number };
 
 export type ServerToClientMessage =
@@ -323,4 +324,5 @@ export type ServerToClientMessage =
   | { type: 'player_event'; message: string; kind: 'info' | 'success' | 'warning' | 'error' }
   | { type: 'error'; message: string }
   | { type: 'kicked'; reason: string }
+  | { type: 'room_expired'; code: string; reason: string }
   | { type: 'pong'; ts: number; serverTime: number };

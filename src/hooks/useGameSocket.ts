@@ -29,7 +29,11 @@ export interface ToastNotice {
 
 type TransportMode = 'detecting' | 'ws' | 'http';
 
-const EXTERNAL_SERVER_URL = (import.meta.env.VITE_SERVER_URL as string | undefined)?.replace(/\/$/, '') || '';
+const EXTERNAL_SERVER_URL =
+  ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SERVER_URL)?.replace(
+    /\/$/,
+    ''
+  ) || '';
 
 function apiUrl(path: string): string {
   return EXTERNAL_SERVER_URL ? `${EXTERNAL_SERVER_URL}${path}` : path;
@@ -58,6 +62,8 @@ export function useGameSocket() {
   const pingTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(1);
   const pollInFlightRef = useRef(false);
+  const hasRttOffsetRef = useRef(false);
+  const serverOffsetRef = useRef(0);
 
   const pushToast = useCallback(
     (message: string, kind: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -72,8 +78,15 @@ export function useGameSocket() {
 
   const applyRoomStateUpdate = useCallback((nextState: RoomStatePayload) => {
     activeRoomCodeRef.current = nextState.code;
-    setServerOffsetMs(nextState.serverTime - Date.now());
+    const rawOffset = nextState.serverTime - Date.now();
+    if (!hasRttOffsetRef.current || Math.abs(rawOffset - serverOffsetRef.current) > 1500) {
+      serverOffsetRef.current = rawOffset;
+      setServerOffsetMs(rawOffset);
+    }
     setRoomState((prev) => {
+      if (prev?.turnNumber !== nextState.turnNumber) {
+        setLastWordFeedback(null);
+      }
       if (prev?.phase !== nextState.phase) {
         if (nextState.phase === 'PLAYING' && prev?.phase === 'COUNTDOWN') {
           soundFX.playRoundStart();
@@ -203,7 +216,10 @@ export function useGameSocket() {
         if (msg.type === 'pong') {
           const rtt = Date.now() - msg.ts;
           const estimatedServerNow = msg.serverTime + Math.round(rtt / 2);
-          setServerOffsetMs(estimatedServerNow - Date.now());
+          const calibrated = estimatedServerNow - Date.now();
+          hasRttOffsetRef.current = true;
+          serverOffsetRef.current = calibrated;
+          setServerOffsetMs(calibrated);
           return;
         }
         if (msg.type === 'room_state') {
@@ -219,12 +235,28 @@ export function useGameSocket() {
           return;
         }
         if (msg.type === 'error') {
+          if (
+            activeRoomCodeRef.current &&
+            (msg.message.includes('nicht gefunden') || msg.message.includes('existiert nicht mehr'))
+          ) {
+            activeRoomCodeRef.current = null;
+            setRoomState(null);
+            setLastWordFeedback(null);
+          }
           pushToast(msg.message, 'error');
+          return;
+        }
+        if (msg.type === 'room_expired') {
+          activeRoomCodeRef.current = null;
+          setRoomState(null);
+          setLastWordFeedback(null);
+          pushToast(msg.reason || 'Dieser Spielraum ist nicht mehr aktiv.', 'warning');
           return;
         }
         if (msg.type === 'kicked') {
           activeRoomCodeRef.current = null;
           setRoomState(null);
+          setLastWordFeedback(null);
           pushToast(msg.reason, 'error');
         }
       } catch {}
@@ -330,15 +362,25 @@ export function useGameSocket() {
             `/api/game?code=${encodeURIComponent(activeRoomCodeRef.current)}&playerId=${encodeURIComponent(playerToken)}`
           )
         );
-        if (!res.ok) return;
         const data = (await res.json()) as {
           state?: RoomStatePayload;
           kicked?: boolean;
+          expired?: boolean;
           reason?: string;
+          error?: string;
         };
+        if (data.expired || res.status === 404) {
+          activeRoomCodeRef.current = null;
+          setRoomState(null);
+          setLastWordFeedback(null);
+          pushToast(data.reason || data.error || 'Dieser Spielraum existiert nicht mehr.', 'warning');
+          return;
+        }
+        if (!res.ok) return;
         if (data.kicked) {
           activeRoomCodeRef.current = null;
           setRoomState(null);
+          setLastWordFeedback(null);
           pushToast(data.reason || 'Du bist nicht mehr im Raum.', 'error');
           return;
         }
@@ -372,10 +414,19 @@ export function useGameSocket() {
           wordFeedback?: WordValidationResult;
           error?: string;
           left?: boolean;
+          expired?: boolean;
         };
         if (data.left) {
           activeRoomCodeRef.current = null;
           setRoomState(null);
+          setLastWordFeedback(null);
+          return;
+        }
+        if (data.expired) {
+          activeRoomCodeRef.current = null;
+          setRoomState(null);
+          setLastWordFeedback(null);
+          pushToast(data.error || 'Dieser Spielraum existiert nicht mehr.', 'warning');
           return;
         }
         if (data.error) {
@@ -386,6 +437,20 @@ export function useGameSocket() {
         }
         if (data.state) {
           applyRoomStateUpdate(data.state);
+          if (
+            (payload.type === 'create_room' || payload.type === 'join_room') &&
+            wsRef.current &&
+            wsRef.current.readyState === WebSocket.OPEN
+          ) {
+            wsRef.current.send(
+              JSON.stringify({
+                type: 'join_room',
+                roomCode: data.state.code,
+                playerName: playerNameRef.current || 'Spieler',
+                playerToken,
+              })
+            );
+          }
         }
       } catch {
         pushToast('Server nicht erreichbar.', 'error');

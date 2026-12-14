@@ -33,7 +33,8 @@ const SUPPLEMENTAL_GERMAN_WORDS: string[] = [
   'Wien', 'Graz', 'Linz', 'Salzburg', 'Innsbruck', 'Klagenfurt', 'Bregenz', 'Zürich', 'Genf',
   'Basel', 'Lausanne', 'Bern', 'Luzern', 'Vaduz', 'Luxemburg', 'Tokio', 'Kyoto', 'Osaka',
   'Sapporo', 'Oslo', 'Kairo', 'Porto', 'Quito', 'Bilbao', 'Palermo', 'Toronto', 'Chicago',
-  'Monaco', 'Timbuktu', 'Marrakesch', 'Reykjavik', 'Helsinki', 'Prag', 'Warschau', 'Budapest',
+  'Monaco', 'Taranto', 'Aleppo', 'Maputo', 'Montevideo', 'Santiago', 'Sacramento', 'Orlando', 'Toledo', 'Neubrandenburg',
+  'Marrakesch', 'Reykjavik', 'Helsinki', 'Prag', 'Warschau', 'Budapest',
   'Athen', 'Rom', 'Mailand', 'Venedig', 'Madrid', 'Barcelona', 'Lissabon', 'Paris', 'Brüssel',
   'Amsterdam', 'London', 'Dublin', 'Kopenhagen', 'Stockholm', 'Sydney', 'Melbourne',
   'Deutschland', 'Österreich', 'Schweiz', 'Frankreich', 'Italien', 'Spanien', 'Portugal',
@@ -122,27 +123,39 @@ function damerauLevenshtein(a: string, b: string): number {
 }
 
 class GermanDictionaryEngine {
-  private spell: ReturnType<typeof nspell>;
+  private spell: ReturnType<typeof nspell> | null = null;
+  private initialized = false;
   private supplementalSet: Set<string>;
   private supplementalLowerMap: Map<string, string>;
   private compoundCache: Map<string, string[] | null>;
 
   constructor() {
-    this.spell = nspell(dict);
     this.supplementalSet = new Set();
     this.supplementalLowerMap = new Map();
     this.compoundCache = new Map();
+  }
 
-    for (const w of SUPPLEMENTAL_GERMAN_WORDS) {
-      this.spell.add(w);
-      this.supplementalSet.add(w);
-      this.supplementalLowerMap.set(w.toLowerCase(), w);
+  private ensureInitialized(): ReturnType<typeof nspell> {
+    if (!this.initialized || !this.spell) {
+      this.spell = nspell(dict);
+      for (const w of SUPPLEMENTAL_GERMAN_WORDS) {
+        this.spell.add(w);
+        this.supplementalSet.add(w);
+        this.supplementalLowerMap.set(w.toLowerCase(), w);
+      }
+      this.initialized = true;
     }
+    return this.spell;
+  }
+
+  public warmup(): void {
+    this.ensureInitialized();
   }
 
   private isSingleTokenValid(token: string): boolean {
+    const spell = this.ensureInitialized();
     if (this.supplementalSet.has(token)) return true;
-    return this.spell.correct(token);
+    return spell.correct(token);
   }
 
   private capitalizeFirst(s: string): string {
@@ -155,6 +168,7 @@ class GermanDictionaryEngine {
   }
 
   public decomposeCompound(word: string, depth = 0): string[] | null {
+    this.ensureInitialized();
     if (depth > 3 || word.length < 6) return null;
     const cacheKey = `${depth}:${word}`;
     if (this.compoundCache.has(cacheKey)) {
@@ -306,7 +320,8 @@ class GermanDictionaryEngine {
       }
 
       // Check Hunspell suggestions at Damerau-Levenshtein distance === 1
-      const rawSuggestions = this.spell.suggest(capForm).concat(this.spell.suggest(lowerForm));
+      const spell = this.ensureInitialized();
+      const rawSuggestions = spell.suggest(capForm).concat(spell.suggest(lowerForm));
       const dist1Candidates = new Set<string>();
       for (const s of rawSuggestions) {
         if (s.includes(' ') || s.includes('-')) continue;
@@ -338,6 +353,7 @@ class GermanDictionaryEngine {
     customWords: string[] = [],
     preferWords?: string[]
   ): DictionaryAnalysis {
+    const spell = this.ensureInitialized();
     const trimmed = rawInput.trim();
     if (!trimmed) {
       return {
@@ -479,7 +495,7 @@ class GermanDictionaryEngine {
     }
 
     // 4. Ambiguous or invalid word -> reject with suggestion if available
-    const rawSuggestions = this.spell.suggest(trimmed).slice(0, 3);
+    const rawSuggestions = spell.suggest(trimmed).slice(0, 3);
     return {
       isValidWord: false,
       normalizedWord: trimmed,
@@ -498,17 +514,36 @@ class GermanDictionaryEngine {
 
   private estimateBaseRarity(word: string, isCompound: boolean, partsCount: number): number {
     const lower = word.toLowerCase();
+    const len = word.length;
+    const rareChars = (lower.match(/[qxy]/g) ?? []).length;
+    const specialChars = (lower.match(/[vjßäöü]/g) ?? []).length;
+    const clusters = (lower.match(/(sch|chs|tz|ck|pf|ph|th|rh|qu)/g) ?? []).length;
+    const doubleLetters = (lower.match(/([a-zäöüß])\1/g) ?? []).length;
+
     if (COMMON_WORDS_SET.has(lower)) {
-      return 12;
+      const commonScore =
+        7 +
+        Math.min(7, Math.max(0, len - 3)) +
+        rareChars * 3 +
+        specialChars +
+        (isCompound ? 3 : 0);
+      return Math.min(23, Math.max(7, commonScore));
     }
-    let score = 32;
-    if (word.length >= 8) score += 10;
-    if (word.length >= 12) score += 12;
-    if (word.length >= 16) score += 10;
-    if (isCompound) score += 14 + Math.min(partsCount - 2, 2) * 8;
-    if (/[qxyäöüß]/i.test(word)) score += 6;
-    if (this.supplementalSet.has(word)) score += 12;
-    return Math.min(96, Math.max(15, score));
+
+    let score = 20;
+    score += Math.min(26, Math.round(Math.max(0, len - 4) * 2.3));
+    score += rareChars * 8;
+    score += specialChars * 3;
+    score += clusters * 3;
+    score += doubleLetters * 2;
+    if (isCompound) {
+      score += 12 + Math.min(Math.max(0, partsCount - 2), 3) * 8;
+    }
+    if (this.supplementalSet.has(word)) {
+      score += 10;
+    }
+
+    return Math.min(96, Math.max(16, score));
   }
 }
 
