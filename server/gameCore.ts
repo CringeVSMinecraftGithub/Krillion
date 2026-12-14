@@ -7,6 +7,7 @@ import type {
   RoomPhase,
   RoomSettings,
   RoomStatePayload,
+  RoundStage,
   TurnEventNotice,
   TurnWordEntry,
   WordValidationResult,
@@ -56,6 +57,7 @@ export interface SerializablePlayer {
   eliminated: boolean;
   score: number;
   depthMeters: number;
+  streak: number;
   roundStatus: 'wartend' | 'aktiv' | 'fertig' | 'ausgeschieden';
   wrongAttemptsThisRound: number;
   correctWordsTotal: number;
@@ -70,6 +72,8 @@ export interface SerializablePlayer {
 export interface SerializableRoom {
   code: string;
   phase: RoomPhase;
+  roundStage: RoundStage;
+  finalCheckPendingIds: string[];
   settings: RoomSettings;
   players: Record<string, SerializablePlayer>;
   playerOrder: string[];
@@ -161,6 +165,7 @@ export async function createStoredRoom(
     eliminated: false,
     score: 0,
     depthMeters: 0,
+    streak: 0,
     roundStatus: 'wartend',
     wrongAttemptsThisRound: 0,
     correctWordsTotal: 0,
@@ -173,6 +178,8 @@ export async function createStoredRoom(
   const room: SerializableRoom = {
     code,
     phase: 'LOBBY',
+    roundStage: 'NORMAL',
+    finalCheckPendingIds: [],
     settings,
     players: { [playerId]: player },
     playerOrder: [playerId],
@@ -241,6 +248,7 @@ export async function joinStoredRoom(
     eliminated: isMidGame,
     score: 0,
     depthMeters: 0,
+    streak: 0,
     roundStatus: isMidGame ? 'ausgeschieden' : 'wartend',
     wrongAttemptsThisRound: 0,
     correctWordsTotal: 0,
@@ -284,15 +292,49 @@ function pickNextAliveId(room: SerializableRoom): string | null {
   return alive[0].id;
 }
 
-function startTurnOnRoom(room: SerializableRoom, now = Date.now()): void {
+function getAliveOrderedIdsAfter(room: SerializableRoom, afterId: string): string[] {
+  const total = room.playerOrder.length;
+  if (total === 0) return [];
+  const startIdx = Math.max(0, room.playerOrder.indexOf(afterId));
+  const ids: string[] = [];
+  for (let offset = 1; offset <= total; offset++) {
+    const cid = room.playerOrder[(startIdx + offset) % total];
+    const c = room.players[cid];
+    if (c && !c.eliminated && cid !== afterId) {
+      ids.push(cid);
+    }
+  }
+  return ids;
+}
+
+function startTurnOnRoom(
+  room: SerializableRoom,
+  now = Date.now(),
+  forcedNextId?: string
+): void {
+  room.roundStage = room.roundStage ?? 'NORMAL';
+  room.finalCheckPendingIds = (room.finalCheckPendingIds ?? []).filter((id) => {
+    const p = room.players[id];
+    return Boolean(p) && !p.eliminated;
+  });
+
   const alive = getAlivePlayers(room);
   const totalCount = Object.keys(room.players).length;
-  if (alive.length === 0 || (totalCount >= 2 && alive.length <= 1)) {
+  if (
+    room.roundStage !== 'FINAL_CHECK' &&
+    (alive.length === 0 || (totalCount >= 2 && alive.length <= 1))
+  ) {
     finishMatchSync(room);
     return;
   }
 
-  const nextId = pickNextAliveId(room);
+  const nextId =
+    forcedNextId && room.players[forcedNextId] && !room.players[forcedNextId].eliminated
+      ? forcedNextId
+      : room.roundStage === 'FINAL_CHECK' && room.finalCheckPendingIds.length > 0
+        ? room.finalCheckPendingIds[0]
+        : pickNextAliveId(room);
+
   if (!nextId) {
     finishMatchSync(room);
     return;
@@ -320,6 +362,8 @@ function advancePromptOnRoom(room: SerializableRoom): boolean {
   if (room.currentRound >= room.settings.totalRounds) return false;
   room.currentRound += 1;
   room.turnsOnCurrentPrompt = 0;
+  room.roundStage = 'NORMAL';
+  room.finalCheckPendingIds = [];
   room.usedWordsInRound = [];
   for (const p of Object.values(room.players)) {
     p.myAcceptedInPrompt = [];
@@ -371,9 +415,13 @@ export async function advanceTimersInRoom(room: SerializableRoom): Promise<boole
   }
 
   if (room.phase === 'PLAYING' && room.turnEndsAt && now >= room.turnEndsAt && room.activePlayerId) {
+    room.roundStage = room.roundStage ?? 'NORMAL';
+    room.finalCheckPendingIds = room.finalCheckPendingIds ?? [];
+
     const active = room.players[room.activePlayerId];
     if (active) {
       active.lives = Math.max(0, active.lives - 1);
+      active.streak = 0;
       const isOut = active.lives <= 0;
       if (isOut) {
         active.eliminated = true;
@@ -386,14 +434,47 @@ export async function advanceTimersInRoom(room: SerializableRoom): Promise<boole
         playerName: active.name,
       };
     }
-    const alive = getAlivePlayers(room);
+
     const totalCount = Object.keys(room.players).length;
-    if ((totalCount >= 2 && alive.length <= 1) || alive.length === 0) {
-      await finishMatchAsync(room);
-    } else if (!advancePromptOnRoom(room)) {
-      await finishMatchAsync(room);
+
+    if (room.roundStage === 'NORMAL') {
+      const pending = active ? getAliveOrderedIdsAfter(room, active.id) : [];
+      if (totalCount >= 2 && pending.length > 0) {
+        room.roundStage = 'FINAL_CHECK';
+        room.finalCheckPendingIds = pending;
+        startTurnOnRoom(room, now, pending[0]);
+      } else {
+        const alive = getAlivePlayers(room);
+        if ((totalCount >= 2 && alive.length <= 1) || alive.length === 0) {
+          await finishMatchAsync(room);
+        } else if (!advancePromptOnRoom(room)) {
+          await finishMatchAsync(room);
+        } else {
+          startTurnOnRoom(room, now);
+        }
+      }
     } else {
-      startTurnOnRoom(room, now);
+      // Already in FINAL_CHECK: remove timed-out player from pending queue
+      if (active) {
+        room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => id !== active.id);
+      }
+      room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => {
+        const p = room.players[id];
+        return Boolean(p) && !p.eliminated;
+      });
+
+      if (room.finalCheckPendingIds.length > 0) {
+        startTurnOnRoom(room, now, room.finalCheckPendingIds[0]);
+      } else {
+        const alive = getAlivePlayers(room);
+        if ((totalCount >= 2 && alive.length <= 1) || alive.length === 0) {
+          await finishMatchAsync(room);
+        } else if (!advancePromptOnRoom(room)) {
+          await finishMatchAsync(room);
+        } else {
+          startTurnOnRoom(room, now);
+        }
+      }
     }
     changed = true;
   }
@@ -433,6 +514,7 @@ export async function handleStoredRoomAction(params: {
       const wasActive = room.activePlayerId === player.id && room.phase === 'PLAYING';
       delete room.players[player.id];
       room.playerOrder = room.playerOrder.filter((id) => id !== player.id);
+      room.finalCheckPendingIds = (room.finalCheckPendingIds ?? []).filter((id) => id !== player.id);
 
       if (room.playerOrder.length === 0) {
         await deleteRoomStateJson(code);
@@ -444,9 +526,18 @@ export async function handleStoredRoomAction(params: {
       }
       if (wasActive) {
         const alive = getAlivePlayers(room);
-        if (room.playerOrder.length >= 2 && alive.length <= 1) {
+        if (room.roundStage === 'FINAL_CHECK' && room.finalCheckPendingIds.length > 0) {
+          startTurnOnRoom(room, now, room.finalCheckPendingIds[0]);
+        } else if (room.playerOrder.length >= 2 && alive.length <= 1) {
           await finishMatchAsync(room);
         } else {
+          if (room.roundStage === 'FINAL_CHECK') {
+            if (!advancePromptOnRoom(room)) {
+              await finishMatchAsync(room);
+              await saveRoomStateJson(code, JSON.stringify(room));
+              return { left: true };
+            }
+          }
           startTurnOnRoom(room, now);
         }
       }
@@ -484,6 +575,8 @@ export async function handleStoredRoomAction(params: {
       room.currentRound = 1;
       room.turnNumber = 0;
       room.turnsOnCurrentPrompt = 0;
+      room.roundStage = 'NORMAL';
+      room.finalCheckPendingIds = [];
       room.usedWordsInRound = [];
       room.lastTurnEvent = undefined;
       room.activePlayerId = null;
@@ -494,6 +587,7 @@ export async function handleStoredRoomAction(params: {
         p.eliminated = false;
         p.score = 0;
         p.depthMeters = 0;
+        p.streak = 0;
         p.roundStatus = 'wartend';
         p.wrongAttemptsThisRound = 0;
         p.correctWordsTotal = 0;
@@ -547,6 +641,8 @@ export async function handleStoredRoomAction(params: {
     case 'restart_lobby':
       if (!player.isHost) return { error: 'Nur Host' };
       room.phase = 'LOBBY';
+      room.roundStage = 'NORMAL';
+      room.finalCheckPendingIds = [];
       room.currentRound = 0;
       room.turnNumber = 0;
       room.turnsOnCurrentPrompt = 0;
@@ -562,6 +658,7 @@ export async function handleStoredRoomAction(params: {
         p.eliminated = false;
         p.score = 0;
         p.depthMeters = 0;
+        p.streak = 0;
         p.roundStatus = 'wartend';
         p.wrongAttemptsThisRound = 0;
         p.lastWord = undefined;
@@ -634,6 +731,22 @@ export async function handleStoredRoomAction(params: {
         return { room, wordFeedback: result };
       }
 
+      const normalizedLower = result.normalizedWord.toLowerCase();
+      if (room.usedWordsInRound.some((w) => w.word.toLowerCase() === normalizedLower)) {
+        player.wrongAttemptsThisRound += 1;
+        const dupFb: WordValidationResult = {
+          accepted: false,
+          word: rawWord,
+          normalizedWord: result.normalizedWord,
+          rarityTier: 'ungueltig',
+          points: 0,
+          depthMeters: 0,
+          reason: `„${result.normalizedWord}“ wurde schon genannt – nimm ein anderes Wort!`,
+        };
+        await saveRoomStateJson(code, JSON.stringify(room));
+        return { room, wordFeedback: dupFb };
+      }
+
       room.usedWordsInRound.push({
         word: result.normalizedWord,
         playerId: player.id,
@@ -645,6 +758,7 @@ export async function handleStoredRoomAction(params: {
 
       player.score += result.points;
       player.depthMeters = player.score * 10;
+      player.streak = (player.streak ?? 0) + 1;
       player.correctWordsTotal += 1;
       if (result.rarityTier === 'krillion') player.krillionCount += 1;
       player.lastWord = {
@@ -676,17 +790,36 @@ export async function handleStoredRoomAction(params: {
         word: result.normalizedWord,
         points: result.points,
         tier: result.rarityTier,
+        autoCorrectedFrom: result.autoCorrectedFrom,
       };
 
-      if (room.turnsOnCurrentPrompt >= room.settings.turnsPerPrompt) {
-        if (!advancePromptOnRoom(room)) {
-          await finishMatchAsync(room);
-          await saveRoomStateJson(code, JSON.stringify(room));
-          return { room, wordFeedback: result };
+      // Same-question rule: stay on current prompt in NORMAL; in FINAL_CHECK, advance queue then change prompt!
+      if (room.roundStage === 'FINAL_CHECK') {
+        room.finalCheckPendingIds = (room.finalCheckPendingIds ?? []).filter(
+          (id) => id !== player.id
+        );
+        room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => {
+          const p = room.players[id];
+          return Boolean(p) && !p.eliminated;
+        });
+
+        if (room.finalCheckPendingIds.length > 0) {
+          startTurnOnRoom(room, Date.now(), room.finalCheckPendingIds[0]);
+        } else {
+          const alive = getAlivePlayers(room);
+          const totalCount = Object.keys(room.players).length;
+          if ((totalCount >= 2 && alive.length <= 1) || alive.length === 0) {
+            await finishMatchAsync(room);
+          } else if (!advancePromptOnRoom(room)) {
+            await finishMatchAsync(room);
+          } else {
+            startTurnOnRoom(room, Date.now());
+          }
         }
+      } else {
+        startTurnOnRoom(room, Date.now());
       }
 
-      startTurnOnRoom(room, Date.now());
       await saveRoomStateJson(code, JSON.stringify(room));
       return { room, wordFeedback: result };
     }
@@ -717,6 +850,7 @@ export function buildClientRoomState(
     eliminated: p.eliminated,
     score: p.score,
     depthMeters: p.depthMeters,
+    streak: p.streak ?? 0,
     roundStatus: p.roundStatus,
     acceptedCountThisRound: p.myAcceptedInPrompt.length,
     wrongAttemptsThisRound: p.wrongAttemptsThisRound,
@@ -755,6 +889,8 @@ export function buildClientRoomState(
   return {
     code: room.code,
     phase: room.phase,
+    roundStage: room.roundStage ?? 'NORMAL',
+    finalCheckPendingIds: room.finalCheckPendingIds ?? [],
     settings: room.settings,
     players: publicPlayers,
     myPlayerId,

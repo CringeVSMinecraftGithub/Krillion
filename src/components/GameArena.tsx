@@ -523,15 +523,31 @@ export const GameArena: React.FC<GameArenaProps> = ({
   }
 
   // ========================== ACTIVE TURN-BASED ARENA ==========================
+  const isFinalCheck = room.roundStage === 'FINAL_CHECK';
+  const ringRadius = 30;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - progressPct / 100);
+  const timerColor =
+    room.phase === 'PAUSED'
+      ? '#FFB703'
+      : remainingMs <= 2500
+        ? '#FF2A85'
+        : remainingMs <= 4500
+          ? '#FFB703'
+          : '#00F5D4';
+
+  const typedChars = Array.from(wordInput.slice(0, 24));
+  const minLenRequired = room.settings.minWordLength || 3;
+  const trimmedLen = wordInput.trim().length;
+
   return (
-    <div className="max-w-6xl mx-auto w-full flex flex-col gap-5">
-      {/* Compact HUD */}
+    <div className="max-w-6xl mx-auto w-full flex flex-col gap-4 sm:gap-5">
+      {/* Compact Arcade HUD */}
       <div className="bg-[#0B1022]/90 border border-slate-800/90 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 text-xs sm:text-sm font-semibold">
-          <span className="text-[#00F5D4] font-mono tabular-nums">
-            Aufgabe {room.currentRound}/{room.settings.totalRounds}
+        <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
+          <span className="px-2.5 py-1 rounded-lg bg-[#00F5D4]/10 border border-[#00F5D4]/30 text-[#00F5D4] font-mono tabular-nums">
+            Frage {room.currentRound}/{room.settings.totalRounds}
           </span>
-          <span className="text-slate-600">·</span>
           <span className="text-slate-300 font-mono tabular-nums">Zug #{room.turnNumber}</span>
           {room.currentPrompt && (
             <>
@@ -543,27 +559,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           {(room.phase === 'PLAYING' || room.phase === 'PAUSED') && (
-            <div className="flex items-center gap-1.5 font-mono tabular-nums text-lg font-extrabold">
+            <div className="flex items-center gap-1.5 font-mono tabular-nums text-base sm:text-lg font-extrabold px-2.5 py-1 rounded-xl bg-[#070B18] border border-slate-800">
               <Clock
-                className={`w-4 h-4 ${
-                  room.phase === 'PAUSED'
-                    ? 'text-amber-400'
-                    : remainingMs <= 3000
-                      ? 'text-[#FF2A85]'
-                      : 'text-[#00F5D4]'
-                }`}
+                className="w-4 h-4"
+                style={{ color: timerColor }}
               />
-              <span
-                className={
-                  room.phase === 'PAUSED'
-                    ? 'text-amber-300'
-                    : remainingMs <= 3000
-                      ? 'text-[#FF2A85]'
-                      : 'text-slate-50'
-                }
-              >
+              <span style={{ color: timerColor }}>
                 {room.phase === 'PAUSED' ? 'PAUSE' : `${remainingFormatted}s`}
               </span>
             </div>
@@ -576,7 +579,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   type="button"
                   onClick={() => onSendMessage({ type: 'pause_game' })}
                   title="Pause"
-                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200"
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
                 >
                   <Pause className="w-3.5 h-3.5" />
                 </button>
@@ -586,7 +589,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   type="button"
                   onClick={() => onSendMessage({ type: 'resume_game' })}
                   title="Weiter"
-                  className="p-2 rounded-xl bg-[#00F5D4]/20 text-[#00F5D4]"
+                  className="p-2 rounded-xl bg-[#00F5D4]/20 text-[#00F5D4] transition-colors"
                 >
                   <Play className="w-3.5 h-3.5" />
                 </button>
@@ -595,8 +598,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 <button
                   type="button"
                   onClick={() => onSendMessage({ type: 'end_round_early' })}
-                  title="Nächste Aufgabe"
-                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200"
+                  title="Nächste Frage"
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
@@ -605,7 +608,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 type="button"
                 onClick={() => onSendMessage({ type: 'end_game' })}
                 title="Beenden"
-                className="p-2 rounded-xl bg-slate-800 hover:bg-[#FF2A85]/20 hover:text-rose-300 text-slate-300"
+                className="p-2 rounded-xl bg-slate-800 hover:bg-[#FF2A85]/20 hover:text-rose-300 text-slate-300 transition-colors"
               >
                 <Square className="w-3.5 h-3.5" />
               </button>
@@ -616,7 +619,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             type="button"
             onClick={onLeaveRoom}
             title="Verlassen"
-            className="p-2 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-400 hover:text-slate-100"
+            className="p-2 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-400 hover:text-slate-100 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
           </button>
@@ -628,6 +631,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
         {room.players.map((p: PlayerInfo) => {
           const isTurn = room.phase === 'PLAYING' && room.activePlayerId === p.id;
           const isMe = p.id === room.myPlayerId;
+          const needsFinalCheck = isFinalCheck && room.finalCheckPendingIds.includes(p.id);
           return (
             <motion.div
               key={p.id}
@@ -639,20 +643,22 @@ export const GameArena: React.FC<GameArenaProps> = ({
               transition={{ type: 'spring', stiffness: 360, damping: 28 }}
               className={`relative rounded-2xl p-3.5 border transition-colors overflow-hidden ${
                 isTurn
-                  ? isMe
-                    ? 'bg-[#0C1D2E] border-[#00F5D4] neon-card-cyan'
-                    : 'bg-[#17112B] border-[#FF2A85] neon-card-magenta'
-                  : 'bg-[#0B1022]/85 border-slate-800/90'
+                  ? isFinalCheck
+                    ? 'bg-[#1D1510] border-amber-400 shadow-[0_0_24px_rgba(255,183,3,0.22)]'
+                    : isMe
+                      ? 'bg-[#0C1D2E] border-[#00F5D4] neon-card-cyan'
+                      : 'bg-[#17112B] border-[#FF2A85] neon-card-magenta'
+                  : needsFinalCheck
+                    ? 'bg-[#141118] border-amber-500/40'
+                    : 'bg-[#0B1022]/85 border-slate-800/90'
               }`}
             >
               {/* Active turn animated progress strip */}
               {isTurn && (
                 <div className="absolute inset-x-0 top-0 h-1 bg-slate-900">
                   <div
-                    className={`h-full transition-[width] duration-75 ease-linear ${
-                      remainingMs <= 3000 ? 'bg-[#FF2A85]' : 'bg-[#00F5D4]'
-                    }`}
-                    style={{ width: `${progressPct}%` }}
+                    className="h-full transition-[width] duration-75 ease-linear"
+                    style={{ width: `${progressPct}%`, backgroundColor: timerColor }}
                   />
                 </div>
               )}
@@ -676,18 +682,25 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 </span>
               </div>
 
-              {/* Hearts + Status */}
+              {/* Hearts + Streak + Status */}
               <div className="flex items-center justify-between gap-2 mt-2.5">
                 <div className="flex items-center gap-1">
                   {Array.from({ length: p.maxLives }).map((_, i) => (
                     <motion.span
                       key={i}
-                      animate={{ scale: i < p.lives ? 1 : 0.75 }}
+                      animate={{ scale: i < p.lives ? 1 : 0.72 }}
+                      transition={{ type: 'spring', stiffness: 400, damping: 20 }}
                       className={i < p.lives ? 'text-[#FF2A85]' : 'text-slate-700'}
                     >
                       <Heart className={`w-3.5 h-3.5 ${i < p.lives ? 'fill-current' : ''}`} />
                     </motion.span>
                   ))}
+                  {p.streak >= 2 && !p.eliminated && (
+                    <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300 font-mono tabular-nums">
+                      <Flame className="w-3 h-3 fill-amber-400 text-amber-400" />
+                      {p.streak}×
+                    </span>
+                  )}
                 </div>
 
                 {p.eliminated ? (
@@ -697,13 +710,25 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 ) : isTurn ? (
                   <span
                     className={`text-[11px] font-extrabold tracking-wide ${
-                      isMe ? 'text-[#00F5D4]' : 'text-[#FF2A85]'
+                      isFinalCheck
+                        ? 'text-amber-300'
+                        : isMe
+                          ? 'text-[#00F5D4]'
+                          : 'text-[#FF2A85]'
                     }`}
                   >
-                    {isMe ? 'DU BIST DRAN!' : 'TIPPT...'}
+                    {isMe
+                      ? isFinalCheck
+                        ? 'ZIEH NACH!'
+                        : 'DU BIST DRAN!'
+                      : isFinalCheck
+                        ? 'MUSS NACHZIEHEN'
+                        : 'TIPPT...'}
                   </span>
+                ) : needsFinalCheck ? (
+                  <span className="text-[11px] font-bold text-amber-400">Zieht nach</span>
                 ) : p.lastWord ? (
-                  <span className="text-[11px] text-slate-400 truncate max-w-[100px]">
+                  <span className="text-[11px] text-slate-400 truncate max-w-[96px]">
                     {p.lastWord.word}
                   </span>
                 ) : (
@@ -715,46 +740,164 @@ export const GameArena: React.FC<GameArenaProps> = ({
         })}
       </div>
 
-      {/* Center Prompt + Action Zone */}
+      {/* Center Interactive Arcade Stage */}
       {room.phase === 'COUNTDOWN' ? (
         <motion.div
           initial={{ scale: 0.9, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
-          className="bg-[#0B1022]/90 border border-[#00F5D4]/30 neon-card-cyan rounded-2xl p-12 flex flex-col items-center justify-center text-center gap-2"
+          className="bg-[#0B1022]/90 border border-[#00F5D4]/30 neon-card-cyan rounded-3xl p-12 flex flex-col items-center justify-center text-center gap-2"
         >
-          <span className="text-xs font-bold text-[#00F5D4]">GLEICH GEHT’S LOS</span>
-          <div className="text-7xl font-extrabold font-mono tabular-nums text-slate-50">
+          <span className="text-xs font-bold tracking-widest text-[#00F5D4]">GLEICH GEHT’S LOS</span>
+          <motion.div
+            key={remainingSec}
+            initial={{ scale: 1.35, opacity: 0.4 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="text-7xl font-extrabold font-mono tabular-nums text-slate-50"
+          >
             {Math.max(1, remainingSec)}
-          </div>
+          </motion.div>
         </motion.div>
       ) : (
         room.currentPrompt && (
-          <div className="bg-[#0B1022]/95 border border-slate-800 rounded-2xl p-6 sm:p-8 flex flex-col gap-5 relative overflow-hidden">
-            {/* Turn Event Floating Feedback */}
+          <motion.div
+            layout
+            className={`relative rounded-3xl p-5 sm:p-8 flex flex-col gap-5 overflow-hidden border transition-colors ${
+              isFinalCheck
+                ? 'bg-gradient-to-b from-[#17110C] to-[#0B1022] border-amber-400/60 shadow-[0_0_40px_rgba(255,183,3,0.14)]'
+                : isMyTurn
+                  ? 'bg-gradient-to-b from-[#091827] to-[#0B1022] border-[#00F5D4]/55 shadow-[0_0_40px_rgba(0,245,212,0.12)]'
+                  : 'bg-[#0B1022]/95 border-slate-800'
+            }`}
+          >
+            {/* Final-Check ("Nachziehen") Urgent Banner */}
+            <AnimatePresence>
+              {isFinalCheck && (
+                <motion.div
+                  initial={{ opacity: 0, y: -12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -12 }}
+                  className="rounded-2xl bg-amber-500/15 border border-amber-400/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-amber-200">
+                    <Zap className="w-4 h-4 text-amber-300 animate-pulse shrink-0" />
+                    <span>
+                      LETZTE CHANCE! Gib noch ein Wort ein – sonst verlierst du auch 1 ❤️!
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-amber-300">
+                    Noch {room.finalCheckPendingIds.length} Spieler
+                  </span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Prompt + Circular Countdown Gauge */}
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-col gap-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                  <span className="font-semibold text-slate-300">
+                    {room.currentPrompt.categoryLabel}
+                  </span>
+                  {room.settings.umlautPolicy !== 'erlaubt' && (
+                    <>
+                      <span>·</span>
+                      <span className="text-amber-300 font-semibold">
+                        {room.settings.umlautPolicy === 'verboten'
+                          ? 'Ohne ä/ö/ü/ß'
+                          : 'Umlaut/ß Pflicht'}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <motion.h1
+                  key={room.currentPrompt.id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="text-2xl sm:text-4xl font-extrabold text-slate-50 leading-tight text-balance"
+                >
+                  {room.currentPrompt.promptText}
+                </motion.h1>
+
+                <p className="text-xs sm:text-sm text-slate-400">
+                  {room.currentPrompt.constraintHint}
+                </p>
+              </div>
+
+              {/* SVG Circular Countdown Ring */}
+              {(room.phase === 'PLAYING' || room.phase === 'PAUSED') && (
+                <div className="relative w-20 h-20 shrink-0 flex items-center justify-center">
+                  <svg className="w-20 h-20 -rotate-90" viewBox="0 0 72 72">
+                    <circle
+                      cx="36"
+                      cy="36"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="rgba(148,163,184,0.16)"
+                      strokeWidth="5.5"
+                    />
+                    <circle
+                      cx="36"
+                      cy="36"
+                      r={ringRadius}
+                      fill="none"
+                      stroke={timerColor}
+                      strokeWidth="5.5"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringOffset}
+                      style={{
+                        transition: 'stroke-dashoffset 75ms linear, stroke 150ms ease',
+                        filter: `drop-shadow(0 0 6px ${timerColor})`,
+                      }}
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center font-mono tabular-nums">
+                    <span
+                      className="text-base font-extrabold leading-none"
+                      style={{ color: timerColor }}
+                    >
+                      {room.phase === 'PAUSED' ? 'II' : remainingFormatted}
+                    </span>
+                    <span className="text-[9px] text-slate-400 mt-0.5">
+                      {room.phase === 'PAUSED' ? 'PAUSE' : 'SEK'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Floating Turn Event / Auto-Correct Feedback */}
             <AnimatePresence mode="wait">
               {room.lastTurnEvent && (
                 <motion.div
                   key={room.lastTurnEvent.id}
-                  initial={{ opacity: 0, y: -12, scale: 0.96 }}
+                  initial={{ opacity: 0, y: -10, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0 }}
-                  className={`self-start inline-flex items-center gap-2 text-xs font-bold px-3 py-1 rounded-lg ${
+                  className={`self-start inline-flex flex-wrap items-center gap-2 text-xs font-bold px-3.5 py-1.5 rounded-xl border ${
                     room.lastTurnEvent.type === 'accepted'
-                      ? 'bg-[#00F5D4]/15 text-[#00F5D4]'
-                      : 'bg-[#FF2A85]/15 text-[#FF2A85]'
+                      ? 'bg-[#00F5D4]/12 border-[#00F5D4]/35 text-[#00F5D4]'
+                      : 'bg-[#FF2A85]/15 border-[#FF2A85]/40 text-[#FF2A85]'
                   }`}
                 >
                   {room.lastTurnEvent.type === 'accepted' ? (
                     <>
-                      <Zap className="w-3.5 h-3.5" />
+                      <Zap className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {room.lastTurnEvent.playerName}: „{room.lastTurnEvent.word}“ (+
                         {(room.lastTurnEvent.points ?? 0) * 10} m)
                       </span>
+                      {room.lastTurnEvent.autoCorrectedFrom && (
+                        <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                          <Sparkles className="w-3 h-3" />
+                          korrigiert von „{room.lastTurnEvent.autoCorrectedFrom}“
+                        </span>
+                      )}
                     </>
                   ) : (
                     <>
-                      <Flame className="w-3.5 h-3.5" />
+                      <Flame className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {room.lastTurnEvent.playerName}{' '}
                         {room.lastTurnEvent.type === 'eliminated'
@@ -767,34 +910,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
               )}
             </AnimatePresence>
 
-            {/* Prompt */}
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <span>{room.currentPrompt.categoryLabel}</span>
-                <span>·</span>
-                <span className="capitalize">{room.settings.difficulty}</span>
-                {room.settings.umlautPolicy !== 'erlaubt' && (
-                  <>
-                    <span>·</span>
-                    <span className="text-amber-300">
-                      {room.settings.umlautPolicy === 'verboten'
-                        ? 'Ohne ä/ö/ü/ß'
-                        : 'Umlaut/ß Pflicht'}
-                    </span>
-                  </>
-                )}
-              </div>
-              <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-50 leading-tight text-balance">
-                {room.currentPrompt.promptText}
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-400">
-                {room.currentPrompt.constraintHint}
-              </p>
-            </div>
-
-            {/* Active Input vs Waiting */}
+            {/* Active Interactive Typing Zone */}
             {room.phase === 'PAUSED' ? (
-              <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-4 flex items-center justify-between text-sm text-amber-200">
+              <div className="rounded-2xl bg-amber-500/10 border border-amber-400/30 p-4 flex items-center justify-between text-sm text-amber-200">
                 <span>Spiel pausiert</span>
                 {isHost && (
                   <button
@@ -807,19 +925,64 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 )}
               </div>
             ) : me?.eliminated ? (
-              <div className="rounded-xl bg-[#FF2A85]/10 border border-[#FF2A85]/30 p-4 flex items-center gap-3 text-sm text-rose-200">
+              <div className="rounded-2xl bg-[#FF2A85]/10 border border-[#FF2A85]/30 p-4 flex items-center gap-3 text-sm text-rose-200">
                 <Skull className="w-5 h-5 text-[#FF2A85]" />
-                <span>Keine Leben mehr – du schaust den restlichen Spielern zu.</span>
+                <span>Keine Leben mehr – du schaust zu.</span>
               </div>
             ) : isMyTurn ? (
               <motion.form
                 key={`turn-form-${shakeKey}`}
                 animate={shakeKey > 0 ? { x: [-10, 10, -7, 7, 0] } : {}}
-                transition={{ duration: 0.32 }}
+                transition={{ duration: 0.3 }}
                 onSubmit={handleSubmitWord}
-                className="flex flex-col gap-2.5"
+                className="flex flex-col gap-3"
               >
-                <div className="flex gap-2.5 neon-input-glow rounded-xl">
+                {/* Live Glowing Arcade Letter Tiles */}
+                <div className="min-h-[46px] rounded-2xl bg-[#070B18]/90 border border-slate-800/90 px-3.5 py-2 flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {typedChars.length === 0 ? (
+                      <span className="text-xs text-slate-500">
+                        Tippe los – deine Buchstaben erscheinen hier...
+                      </span>
+                    ) : (
+                      <AnimatePresence initial={false}>
+                        {typedChars.map((ch, idx) => (
+                          <motion.span
+                            key={`${idx}-${ch}`}
+                            initial={{ scale: 0.5, y: 6, opacity: 0 }}
+                            animate={{ scale: 1, y: 0, opacity: 1 }}
+                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                            className={`inline-flex items-center justify-center min-w-[26px] h-8 px-1.5 rounded-lg font-mono text-sm font-extrabold border ${
+                              isFinalCheck
+                                ? 'bg-amber-400/15 border-amber-400/60 text-amber-200 shadow-[0_0_10px_rgba(255,183,3,0.2)]'
+                                : 'bg-[#00F5D4]/15 border-[#00F5D4]/60 text-[#00F5D4] shadow-[0_0_10px_rgba(0,245,212,0.2)]'
+                            }`}
+                          >
+                            {ch === ' ' ? '·' : ch.toUpperCase()}
+                          </motion.span>
+                        ))}
+                      </AnimatePresence>
+                    )}
+                  </div>
+
+                  {/* Length indicator */}
+                  <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        trimmedLen >= minLenRequired ? 'bg-[#00F5D4]' : 'bg-slate-600'
+                      }`}
+                    />
+                    <span className="text-slate-400">
+                      {trimmedLen}/{minLenRequired}+
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  className={`flex gap-2.5 rounded-2xl ${
+                    isFinalCheck ? '' : 'neon-input-glow'
+                  }`}
+                >
                   <input
                     ref={inputRef}
                     type="text"
@@ -828,13 +991,26 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     autoComplete="off"
                     autoCorrect="off"
                     spellCheck={false}
-                    placeholder="Schnell eingeben + Enter..."
-                    className="flex-1 min-w-0 rounded-xl bg-[#070B18] border-2 border-[#00F5D4]/70 px-4 py-4 text-lg sm:text-xl font-semibold text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-[#00F5D4]"
+                    placeholder={
+                      isFinalCheck
+                        ? 'Letzte Chance! Wort + Enter...'
+                        : 'Wort eingeben + Enter...'
+                    }
+                    className={`flex-1 min-w-0 rounded-2xl bg-[#070B18] border-2 px-4 py-4 text-lg sm:text-xl font-semibold text-slate-50 placeholder:text-slate-500 focus:outline-none ${
+                      isFinalCheck
+                        ? 'border-amber-400/80 focus:border-amber-300'
+                        : 'border-[#00F5D4]/75 focus:border-[#00F5D4]'
+                    }`}
                   />
                   <motion.button
-                    whileTap={{ scale: 0.95 }}
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.94 }}
                     type="submit"
-                    className="px-5 py-4 rounded-xl bg-[#00F5D4] hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center gap-2 shrink-0"
+                    className={`px-5 sm:px-6 py-4 rounded-2xl font-extrabold text-sm flex items-center gap-2 shrink-0 ${
+                      isFinalCheck
+                        ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                        : 'bg-[#00F5D4] hover:bg-cyan-300 text-slate-950'
+                    }`}
                   >
                     <Send className="w-4 h-4" />
                     <span className="hidden sm:inline">Enter</span>
@@ -843,7 +1019,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
                 {lastWordFeedback && !lastWordFeedback.accepted && (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#FF2A85] font-semibold">
-                    <span>{lastWordFeedback.reason} (Tipp weiter!)</span>
+                    <span>{lastWordFeedback.reason} (Weiter tippen!)</span>
                     {lastWordFeedback.suggestion && (
                       <button
                         type="button"
@@ -860,38 +1036,47 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 )}
               </motion.form>
             ) : (
-              <div className="rounded-xl bg-[#070B18] border border-slate-800 p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <Sparkles className="w-4 h-4 text-[#FF2A85] animate-pulse" />
-                  <span className="text-sm font-semibold text-slate-200">
-                    {activePlayer ? `${activePlayer.name} ist am Zug...` : 'Nächster Zug...'}
+              <div className="rounded-2xl bg-[#070B18] border border-slate-800 p-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span
+                    className="w-3 h-3 rounded-full animate-ping"
+                    style={{ backgroundColor: activePlayer?.color || '#FF2A85' }}
+                  />
+                  <span className="text-sm sm:text-base font-bold text-slate-100">
+                    {activePlayer
+                      ? isFinalCheck
+                        ? `${activePlayer.name} muss noch nachziehen...`
+                        : `${activePlayer.name} ist am Zug...`
+                      : 'Nächster Zug...'}
                   </span>
                 </div>
-                <span className="text-xs font-mono tabular-nums text-slate-400">
+                <span className="text-sm font-mono tabular-nums font-bold text-slate-300">
                   {remainingFormatted}s
                 </span>
               </div>
             )}
 
-            {/* Used Words Stream in Current Prompt */}
+            {/* Used Words Tokens in Current Question */}
             {room.usedWordsInRound.length > 0 && (
               <div className="pt-3 border-t border-slate-800/80 flex flex-col gap-2">
-                <span className="text-xs text-slate-400">Bereits genannt (gesperrt):</span>
+                <span className="text-xs text-slate-400">
+                  Schon genannt ({room.usedWordsInRound.length}):
+                </span>
                 <div className="flex flex-wrap gap-2">
                   <AnimatePresence>
                     {room.usedWordsInRound.map((entry, idx) => (
                       <motion.div
                         key={`${entry.word}-${idx}`}
-                        initial={{ opacity: 0, scale: 0.8 }}
+                        initial={{ opacity: 0, scale: 0.78 }}
                         animate={{ opacity: 1, scale: 1 }}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#070B18] border border-slate-800 text-xs"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#070B18] border border-slate-800 text-xs"
                       >
                         <span
                           className="w-2 h-2 rounded-full"
                           style={{ backgroundColor: entry.playerColor }}
                         />
                         <span className="font-semibold text-slate-100">{entry.word}</span>
-                        <span className={`font-mono ${getTierColor(entry.tier)}`}>
+                        <span className={`font-mono font-bold ${getTierColor(entry.tier)}`}>
                           +{entry.points}
                         </span>
                       </motion.div>
@@ -900,7 +1085,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </motion.div>
         )
       )}
 

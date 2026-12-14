@@ -54,6 +54,7 @@ export function useGameSocket() {
   const transportRef = useRef<TransportMode>('detecting');
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectBannerTimerRef = useRef<number | null>(null);
   const pingTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(1);
   const pollInFlightRef = useRef(false);
@@ -112,6 +113,10 @@ export function useGameSocket() {
     setTransport('http');
     setConnected(true);
     setReconnecting(false);
+    if (reconnectBannerTimerRef.current) {
+      window.clearTimeout(reconnectBannerTimerRef.current);
+      reconnectBannerTimerRef.current = null;
+    }
     if (reconnectTimerRef.current) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -129,6 +134,7 @@ export function useGameSocket() {
   }, []);
 
   const connectWebSocket = useCallback(() => {
+    if (transportRef.current === 'http') return;
     if (
       wsRef.current &&
       (wsRef.current.readyState === WebSocket.OPEN ||
@@ -160,6 +166,10 @@ export function useGameSocket() {
     ws.onopen = () => {
       openedOnce = true;
       window.clearTimeout(fallbackTimer);
+      if (reconnectBannerTimerRef.current) {
+        window.clearTimeout(reconnectBannerTimerRef.current);
+        reconnectBannerTimerRef.current = null;
+      }
       transportRef.current = 'ws';
       setTransport('ws');
       setConnected(true);
@@ -184,7 +194,7 @@ export function useGameSocket() {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
         }
-      }, 15_000);
+      }, 10_000);
     };
 
     ws.onmessage = (event) => {
@@ -226,17 +236,32 @@ export function useGameSocket() {
         window.clearInterval(pingTimerRef.current);
         pingTimerRef.current = null;
       }
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
 
-      // If WebSocket never opened at all (e.g. Vercel static/serverless host), fall back to HTTP!
+      // If WebSocket never opened at all (e.g. serverless host), fall back to HTTP!
       if (!openedOnce) {
         switchToHttpMode();
         return;
       }
 
-      setConnected(false);
-      setReconnecting(true);
       const attempt = reconnectAttemptRef.current++;
-      const delay = Math.min(6000, 600 * Math.pow(1.6, attempt));
+
+      // Silent fast reconnect first; only show banner if reconnect takes > 2s
+      if (!reconnectBannerTimerRef.current) {
+        reconnectBannerTimerRef.current = window.setTimeout(() => {
+          reconnectBannerTimerRef.current = null;
+          if (
+            transportRef.current === 'ws' &&
+            (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN)
+          ) {
+            setReconnecting(true);
+          }
+        }, 2000);
+      }
+
+      const delay = Math.min(3000, attempt === 0 ? 250 : attempt === 1 ? 650 : 1200 * attempt);
       reconnectTimerRef.current = window.setTimeout(() => {
         connectWebSocket();
       }, delay);
@@ -259,14 +284,27 @@ export function useGameSocket() {
         }
       } catch {
         if (!cancelled) {
-          // Try WS anyway, will fall back to HTTP if WS fails
           connectWebSocket();
         }
       }
     })();
 
+    const handleVisibilityOrOnline = () => {
+      if (document.visibilityState === 'visible' && transportRef.current === 'ws') {
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+          reconnectAttemptRef.current = 0;
+          connectWebSocket();
+        }
+      }
+    };
+    window.addEventListener('online', handleVisibilityOrOnline);
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('online', handleVisibilityOrOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
+      if (reconnectBannerTimerRef.current) window.clearTimeout(reconnectBannerTimerRef.current);
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       if (pingTimerRef.current) window.clearInterval(pingTimerRef.current);
       if (wsRef.current) {

@@ -332,21 +332,21 @@ export const RulesView: React.FC = () => (
 
     <div className="bg-[#0B1022] border border-slate-800 rounded-2xl p-6 flex flex-col gap-4 text-sm text-slate-300">
       <div>
-        <h2 className="font-bold text-slate-100">1. Abwechselnd gegen die Uhr</h2>
+        <h2 className="font-bold text-slate-100">1. Gleiche Frage, reihum</h2>
         <p className="text-xs text-slate-400 mt-1">
-          Ihr spielt reihum. Wer dran ist, hat 5–20 Sekunden für ein gültiges deutsches Wort. Sobald es stimmt, ist sofort der nächste Spieler dran.
+          Alle spielen auf derselben Frage abwechselnd weiter. Solange du rechtzeitig ein gültiges Wort absendest, geht der Zug direkt weiter.
         </p>
       </div>
       <div>
-        <h2 className="font-bold text-slate-100">2. Weitertippen bis die Zeit abläuft</h2>
+        <h2 className="font-bold text-slate-100">2. Letzte Chance (Nachziehen)</h2>
         <p className="text-xs text-slate-400 mt-1">
-          Falsche oder schon genannte Wörter kosten kein Leben – du kannst mit Enter sofort weitertippen, solange dein Timer läuft. Läuft die Zeit ab, verlierst du 1 ❤️.
+          Schafft es ein Spieler nicht rechtzeitig, verliert er 1 ❤️. Danach müssen alle anderen noch ein Wort zu dieser Frage nachlegen – wer es nicht schafft, verliert ebenfalls 1 ❤️. Erst danach kommt eine neue Frage.
         </p>
       </div>
       <div>
-        <h2 className="font-bold text-slate-100">3. Seltenheit bringt Tiefe</h2>
+        <h2 className="font-bold text-slate-100">3. Schlaue Rechtschreibhilfe</h2>
         <p className="text-xs text-slate-400 mt-1">
-          Je seltener und kreativer das Wort, desto mehr Tauchtiefe (Meter) bekommst du. Wer als Letzter übrig bleibt oder am tiefsten taucht, gewinnt.
+          Offensichtliche Tippfehler (z. B. Groß-/Kleinschreibung, ss/ß oder ein verwechselter Buchstabe) werden automatisch korrigiert. Fantasiewörter bleiben gesperrt.
         </p>
       </div>
     </div>

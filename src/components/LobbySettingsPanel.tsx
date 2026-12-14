@@ -32,8 +32,7 @@ const ALL_CATEGORIES: CategoryId[] = [
 
 const TURN_SEC_OPTIONS = [5, 8, 10, 12, 15, 20];
 const LIVES_OPTIONS = [1, 2, 3, 4, 5];
-const ROUND_OPTIONS = [5, 10, 15, 20];
-const TURNS_PER_PROMPT_OPTIONS = [4, 6, 8, 12];
+const ROUND_OPTIONS = [10, 15, 20, 30];
 
 export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
   settings,
@@ -251,22 +250,22 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
           />
         </div>
 
-        {/* Max Prompts / Turns */}
+        {/* Max Questions */}
         <div className="flex flex-col gap-2">
-          <label className="text-xs font-semibold text-slate-300">Aufgabenwechsel nach</label>
+          <label className="text-xs font-semibold text-slate-300">Max. Fragen</label>
           <div className="grid grid-cols-4 gap-1.5">
-            {TURNS_PER_PROMPT_OPTIONS.map((t) => (
+            {ROUND_OPTIONS.map((cnt) => (
               <button
-                key={t}
+                key={cnt}
                 type="button"
-                onClick={() => onUpdateSettings({ turnsPerPrompt: t })}
+                onClick={() => onUpdateSettings({ totalRounds: cnt })}
                 className={`py-1.5 rounded-lg text-xs font-mono tabular-nums font-bold border transition-all ${
-                  settings.turnsPerPrompt === t
+                  settings.totalRounds === cnt
                     ? 'bg-[#00F5D4]/20 text-[#00F5D4] border-[#00F5D4]/50'
                     : 'bg-[#070B18] text-slate-400 border-slate-800 hover:text-slate-100'
                 }`}
               >
-                {t} Zügen
+                {cnt}
               </button>
             ))}
           </div>
@@ -286,26 +285,6 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
         {showAdvanced && (
           <div className="flex flex-col gap-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Total Rounds */}
-              <div className="flex flex-col gap-2">
-                <label className="text-xs font-semibold text-slate-300">Max. Runden</label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {ROUND_OPTIONS.map((cnt) => (
-                    <button
-                      key={cnt}
-                      type="button"
-                      onClick={() => onUpdateSettings({ totalRounds: cnt })}
-                      className={`py-1.5 rounded-lg text-xs font-mono tabular-nums font-bold border ${
-                        settings.totalRounds === cnt
-                          ? 'bg-[#00F5D4]/20 text-[#00F5D4] border-[#00F5D4]/50'
-                          : 'bg-[#070B18] text-slate-400 border-slate-800'
-                      }`}
-                    >
-                      {cnt}
-                    </button>
-                  ))}
-                </div>
-              </div>
 
               {/* Word Complexity */}
               <div className="flex flex-col gap-2">

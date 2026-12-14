@@ -18,16 +18,16 @@ export type CategoryId =
   | 'eigene';
 
 export const CATEGORY_LABELS: Record<CategoryId, string> = {
-  tiere: 'Tiere & Meereswelt',
-  geografie: 'Städte, Länder & Natur',
+  tiere: 'Tiere & Natur',
+  geografie: 'Orte & Länder',
   essen: 'Essen & Trinken',
-  alltag: 'Alltag & Haushalt',
-  berufe: 'Berufe, Werkzeug & Technik',
-  kultur: 'Musik, Kunst & Kultur',
-  sport: 'Sport, Spiele & Freizeit',
-  wissenschaft: 'Wissenschaft & Weltraum',
-  buchstaben: 'Worträtsel & Buchstaben',
-  komposita: 'Zusammengesetzte Wörter',
+  alltag: 'Alltag & Zuhause',
+  berufe: 'Berufe & Technik',
+  kultur: 'Musik, Film & Kunst',
+  sport: 'Sport & Freizeit',
+  wissenschaft: 'Wissen & Weltall',
+  buchstaben: 'Buchstaben-Rätsel',
+  komposita: 'Wort-Kombis',
   eigene: 'Eigene Aufgaben',
 };
 
@@ -37,7 +37,7 @@ export interface RoomSettings {
   turnDurationSec: number;
   startingLives: number;
   turnsPerPrompt: number;
-  roundDurationSec: number; // kept for compatibility / fallback
+  roundDurationSec: number;
   totalRounds: number;
   difficulty: Difficulty;
   enabledCategories: CategoryId[];
@@ -60,7 +60,7 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   startingLives: 3,
   turnsPerPrompt: 6,
   roundDurationSec: 8,
-  totalRounds: 10,
+  totalRounds: 15,
   difficulty: 'mittel',
   enabledCategories: [
     'tiere',
@@ -107,6 +107,7 @@ export interface WordValidationResult {
   accepted: boolean;
   word: string;
   normalizedWord: string;
+  autoCorrectedFrom?: string;
   rarityTier: RarityTier;
   points: number;
   depthMeters: number;
@@ -132,6 +133,7 @@ export interface PlayerInfo {
   eliminated: boolean;
   score: number;
   depthMeters: number;
+  streak: number;
   roundStatus: PlayerRoundStatus;
   acceptedCountThisRound: number;
   wrongAttemptsThisRound: number;
@@ -206,6 +208,7 @@ export interface TurnEventNotice {
   word?: string;
   points?: number;
   tier?: RarityTier;
+  autoCorrectedFrom?: string;
 }
 
 export type RoomPhase =
@@ -215,6 +218,8 @@ export type RoomPhase =
   | 'PAUSED'
   | 'ROUND_SUMMARY'
   | 'GAME_OVER';
+
+export type RoundStage = 'NORMAL' | 'FINAL_CHECK';
 
 export interface MyRoundSubmission {
   word: string;
@@ -227,6 +232,8 @@ export interface MyRoundSubmission {
 export interface RoomStatePayload {
   code: string;
   phase: RoomPhase;
+  roundStage: RoundStage;
+  finalCheckPendingIds: string[];
   settings: RoomSettings;
   players: PlayerInfo[];
   myPlayerId: string;

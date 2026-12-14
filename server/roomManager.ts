@@ -9,6 +9,7 @@ import type {
   RoomPhase,
   RoomSettings,
   RoomStatePayload,
+  RoundStage,
   ServerToClientMessage,
   TurnEventNotice,
   TurnWordEntry,
@@ -17,7 +18,6 @@ import { DEFAULT_ROOM_SETTINGS } from '../src/shared/types.ts';
 import { recordMatchCompletionAsync, recordWordAttemptStatAsync } from './storage.ts';
 import {
   getCategoryLabel,
-  getTierFromPoints,
   selectPromptsForMatch,
   validateWordForPrompt,
   type PromptDefinition,
@@ -52,6 +52,7 @@ interface InternalPlayer {
   eliminated: boolean;
   score: number;
   depthMeters: number;
+  streak: number;
   roundStatus: 'wartend' | 'aktiv' | 'fertig' | 'ausgeschieden';
   wrongAttemptsThisRound: number;
   correctWordsTotal: number;
@@ -67,6 +68,8 @@ interface InternalPlayer {
 interface InternalRoom {
   code: string;
   phase: RoomPhase;
+  roundStage: RoundStage;
+  finalCheckPendingIds: string[];
   settings: RoomSettings;
   players: Map<string, InternalPlayer>;
   playerOrder: string[];
@@ -119,6 +122,10 @@ export class RoomManager {
       } catch {
         this.send(ws, { type: 'error', message: 'Ungültige Nachricht.' });
       }
+    });
+
+    ws.on('error', () => {
+      this.handleDisconnect(ws);
     });
 
     ws.on('close', () => {
@@ -213,8 +220,11 @@ export class RoomManager {
       case 'end_round_early':
         if (!player.isHost) return;
         if (room.phase === 'PLAYING' || room.phase === 'PAUSED') {
-          this.advancePrompt(room);
-          this.startTurn(room);
+          if (!this.advancePrompt(room)) {
+            this.finishMatch(room);
+          } else {
+            this.startTurn(room);
+          }
         }
         break;
 
@@ -271,6 +281,7 @@ export class RoomManager {
       eliminated: false,
       score: 0,
       depthMeters: 0,
+      streak: 0,
       roundStatus: 'wartend',
       wrongAttemptsThisRound: 0,
       correctWordsTotal: 0,
@@ -283,6 +294,8 @@ export class RoomManager {
     const room: InternalRoom = {
       code,
       phase: 'LOBBY',
+      roundStage: 'NORMAL',
+      finalCheckPendingIds: [],
       settings,
       players: new Map([[playerId, player]]),
       playerOrder: [playerId],
@@ -367,6 +380,7 @@ export class RoomManager {
       eliminated: isMidGame,
       score: 0,
       depthMeters: 0,
+      streak: 0,
       roundStatus: isMidGame ? 'ausgeschieden' : 'wartend',
       wrongAttemptsThisRound: 0,
       correctWordsTotal: 0,
@@ -397,13 +411,17 @@ export class RoomManager {
     const player = room.players.get(session.playerId);
     if (!player) return;
 
+    // Ignore close event from a stale socket that has already been superseded
+    if (player.ws && player.ws !== ws) return;
+
     player.connected = false;
     player.ws = undefined;
     this.broadcastRoomState(room);
 
+    if (player.disconnectTimer) clearTimeout(player.disconnectTimer);
     player.disconnectTimer = setTimeout(() => {
       this.removePlayerFromRoom(room, player.id, false);
-    }, 45_000);
+    }, 90_000);
   }
 
   private removePlayerFromRoom(
@@ -430,6 +448,7 @@ export class RoomManager {
     const wasActiveTurn = room.activePlayerId === playerId && room.phase === 'PLAYING';
     room.players.delete(playerId);
     room.playerOrder = room.playerOrder.filter((id) => id !== playerId);
+    room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => id !== playerId);
 
     if (room.players.size === 0) {
       this.clearTimers(room);
@@ -437,7 +456,7 @@ export class RoomManager {
         if (room.players.size === 0) {
           this.rooms.delete(room.code);
         }
-      }, 30_000);
+      }, 60_000);
       return;
     }
 
@@ -455,9 +474,19 @@ export class RoomManager {
 
     if (wasActiveTurn) {
       const alive = this.getAlivePlayers(room);
+      if (room.roundStage === 'FINAL_CHECK' && room.finalCheckPendingIds.length > 0) {
+        this.startTurn(room, room.finalCheckPendingIds[0]);
+        return;
+      }
       if (room.players.size >= 2 && alive.length <= 1) {
         this.finishMatch(room);
         return;
+      }
+      if (room.roundStage === 'FINAL_CHECK') {
+        if (!this.advancePrompt(room)) {
+          this.finishMatch(room);
+          return;
+        }
       }
       this.startTurn(room);
       return;
@@ -501,6 +530,8 @@ export class RoomManager {
     room.currentRound = 1;
     room.turnNumber = 0;
     room.turnsOnCurrentPrompt = 0;
+    room.roundStage = 'NORMAL';
+    room.finalCheckPendingIds = [];
     room.usedWordsInRound = [];
     room.usedWordsLowerSet.clear();
     room.lastTurnEvent = undefined;
@@ -512,6 +543,7 @@ export class RoomManager {
       p.eliminated = false;
       p.score = 0;
       p.depthMeters = 0;
+      p.streak = 0;
       p.roundStatus = 'wartend';
       p.wrongAttemptsThisRound = 0;
       p.correctWordsTotal = 0;
@@ -546,6 +578,21 @@ export class RoomManager {
     return alive;
   }
 
+  private getAliveOrderedIdsAfter(room: InternalRoom, afterId: string): string[] {
+    const total = room.playerOrder.length;
+    if (total === 0) return [];
+    const startIdx = Math.max(0, room.playerOrder.indexOf(afterId));
+    const ids: string[] = [];
+    for (let offset = 1; offset <= total; offset++) {
+      const cid = room.playerOrder[(startIdx + offset) % total];
+      const c = room.players.get(cid);
+      if (c && !c.eliminated && cid !== afterId) {
+        ids.push(cid);
+      }
+    }
+    return ids;
+  }
+
   private pickNextAlivePlayerId(room: InternalRoom): string | null {
     const alive = this.getAlivePlayers(room);
     if (alive.length === 0) return null;
@@ -566,19 +613,33 @@ export class RoomManager {
     return alive[0].id;
   }
 
-  private startTurn(room: InternalRoom): void {
+  private startTurn(room: InternalRoom, forcedNextId?: string): void {
     if (room.turnTimer) {
       clearTimeout(room.turnTimer);
       room.turnTimer = undefined;
     }
 
+    room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => {
+      const p = room.players.get(id);
+      return p !== undefined && !p.eliminated;
+    });
+
     const alive = this.getAlivePlayers(room);
-    if (alive.length === 0 || (room.players.size >= 2 && alive.length <= 1)) {
+    if (
+      room.roundStage !== 'FINAL_CHECK' &&
+      (alive.length === 0 || (room.players.size >= 2 && alive.length <= 1))
+    ) {
       this.finishMatch(room);
       return;
     }
 
-    const nextPlayerId = this.pickNextAlivePlayerId(room);
+    const nextPlayerId =
+      forcedNextId && room.players.get(forcedNextId) && !room.players.get(forcedNextId)!.eliminated
+        ? forcedNextId
+        : room.roundStage === 'FINAL_CHECK' && room.finalCheckPendingIds.length > 0
+          ? room.finalCheckPendingIds[0]
+          : this.pickNextAlivePlayerId(room);
+
     if (!nextPlayerId) {
       this.finishMatch(room);
       return;
@@ -618,6 +679,7 @@ export class RoomManager {
     }
 
     active.lives = Math.max(0, active.lives - 1);
+    active.streak = 0;
     const isOut = active.lives <= 0;
     if (isOut) {
       active.eliminated = true;
@@ -631,13 +693,64 @@ export class RoomManager {
       playerName: active.name,
     };
 
+    if (room.roundStage === 'NORMAL') {
+      const pending = this.getAliveOrderedIdsAfter(room, active.id);
+      if (room.players.size >= 2 && pending.length > 0) {
+        room.roundStage = 'FINAL_CHECK';
+        room.finalCheckPendingIds = pending;
+        this.broadcastEvent(
+          room,
+          isOut
+            ? `${active.name} ist raus! Letzte Chance für die anderen...`
+            : `${active.name} verliert 1 ❤️! Zieh jetzt nach!`,
+          'warning'
+        );
+        this.startTurn(room, pending[0]);
+        return;
+      }
+
+      this.broadcastEvent(
+        room,
+        isOut
+          ? `${active.name} hat kein Leben mehr und ist ausgeschieden!`
+          : `${active.name} verliert 1 Leben!`,
+        isOut ? 'error' : 'warning'
+      );
+
+      const alive = this.getAlivePlayers(room);
+      if ((room.players.size >= 2 && alive.length <= 1) || alive.length === 0) {
+        this.finishMatch(room);
+        return;
+      }
+
+      const hasMorePrompts = this.advancePrompt(room);
+      if (!hasMorePrompts) {
+        this.finishMatch(room);
+        return;
+      }
+      this.startTurn(room);
+      return;
+    }
+
+    // In FINAL_CHECK: remove timed-out player and continue pending checks or finish question
+    room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => id !== active.id);
     this.broadcastEvent(
       room,
       isOut
-        ? `${active.name} hat kein Leben mehr und ist ausgeschieden!`
-        : `${active.name} verliert 1 Leben!`,
-      isOut ? 'error' : 'warning'
+        ? `${active.name} hat nicht nachgezogen und ist raus!`
+        : `${active.name} verliert auch 1 ❤️!`,
+      'error'
     );
+
+    room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => {
+      const p = room.players.get(id);
+      return p !== undefined && !p.eliminated;
+    });
+
+    if (room.finalCheckPendingIds.length > 0) {
+      this.startTurn(room, room.finalCheckPendingIds[0]);
+      return;
+    }
 
     const alive = this.getAlivePlayers(room);
     if ((room.players.size >= 2 && alive.length <= 1) || alive.length === 0) {
@@ -645,7 +758,6 @@ export class RoomManager {
       return;
     }
 
-    // Move to a fresh prompt whenever someone loses a life so no one gets stuck
     const hasMorePrompts = this.advancePrompt(room);
     if (!hasMorePrompts) {
       this.finishMatch(room);
@@ -661,6 +773,8 @@ export class RoomManager {
     }
     room.currentRound += 1;
     room.turnsOnCurrentPrompt = 0;
+    room.roundStage = 'NORMAL';
+    room.finalCheckPendingIds = [];
     room.usedWordsInRound = [];
     room.usedWordsLowerSet.clear();
     for (const p of room.players.values()) {
@@ -767,18 +881,36 @@ export class RoomManager {
       return;
     }
 
+    // Re-check phase in case timer expired during async check
+    if (room.phase !== 'PLAYING' || room.activePlayerId !== player.id) {
+      return;
+    }
+
+    const normalizedLower = result.normalizedWord.toLowerCase();
+    if (room.usedWordsLowerSet.has(normalizedLower)) {
+      player.wrongAttemptsThisRound += 1;
+      this.send(player.ws, {
+        type: 'word_feedback',
+        result: {
+          accepted: false,
+          word: clean,
+          normalizedWord: result.normalizedWord,
+          rarityTier: 'ungueltig',
+          points: 0,
+          depthMeters: 0,
+          reason: `„${result.normalizedWord}“ wurde schon genannt – nimm ein anderes!`,
+        },
+      });
+      return;
+    }
+
     // Accepted! Clear timer immediately and pass turn to next player!
     if (room.turnTimer) {
       clearTimeout(room.turnTimer);
       room.turnTimer = undefined;
     }
 
-    // Re-check phase in case timer expired during async check
-    if (room.phase !== 'PLAYING' || room.activePlayerId !== player.id) {
-      return;
-    }
-
-    room.usedWordsLowerSet.add(result.normalizedWord.toLowerCase());
+    room.usedWordsLowerSet.add(normalizedLower);
     room.usedWordsInRound.push({
       word: result.normalizedWord,
       playerId: player.id,
@@ -790,6 +922,7 @@ export class RoomManager {
 
     player.score += result.points;
     player.depthMeters = player.score * 10;
+    player.streak += 1;
     player.correctWordsTotal += 1;
     if (result.rarityTier === 'krillion') {
       player.krillionCount += 1;
@@ -823,17 +956,35 @@ export class RoomManager {
       word: result.normalizedWord,
       points: result.points,
       tier: result.rarityTier,
+      autoCorrectedFrom: result.autoCorrectedFrom,
     };
 
     this.send(player.ws, { type: 'word_feedback', result });
 
-    // Switch prompt every turnsPerPrompt valid answers so prompts stay fresh
-    if (room.turnsOnCurrentPrompt >= room.settings.turnsPerPrompt) {
-      const hasMore = this.advancePrompt(room);
-      if (!hasMore) {
-        this.finishMatch(room);
-        return;
+    // Same-question rule: stay on current prompt in NORMAL; in FINAL_CHECK, advance queue then change prompt!
+    if (room.roundStage === 'FINAL_CHECK') {
+      room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => id !== player.id);
+      room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => {
+        const p = room.players.get(id);
+        return p !== undefined && !p.eliminated;
+      });
+
+      if (room.finalCheckPendingIds.length > 0) {
+        this.startTurn(room, room.finalCheckPendingIds[0]);
+      } else {
+        const alive = this.getAlivePlayers(room);
+        if ((room.players.size >= 2 && alive.length <= 1) || alive.length === 0) {
+          this.finishMatch(room);
+          return;
+        }
+        const hasMore = this.advancePrompt(room);
+        if (!hasMore) {
+          this.finishMatch(room);
+          return;
+        }
+        this.startTurn(room);
       }
+      return;
     }
 
     this.startTurn(room);
@@ -877,6 +1028,8 @@ export class RoomManager {
     this.clearTimers(room);
 
     room.phase = 'LOBBY';
+    room.roundStage = 'NORMAL';
+    room.finalCheckPendingIds = [];
     room.currentRound = 0;
     room.turnNumber = 0;
     room.turnsOnCurrentPrompt = 0;
@@ -894,6 +1047,7 @@ export class RoomManager {
       p.eliminated = false;
       p.score = 0;
       p.depthMeters = 0;
+      p.streak = 0;
       p.roundStatus = 'wartend';
       p.wrongAttemptsThisRound = 0;
       p.lastWord = undefined;
@@ -921,6 +1075,7 @@ export class RoomManager {
       eliminated: p.eliminated,
       score: p.score,
       depthMeters: p.depthMeters,
+      streak: p.streak,
       roundStatus: p.roundStatus,
       acceptedCountThisRound: p.myAcceptedInPrompt.length,
       wrongAttemptsThisRound: p.wrongAttemptsThisRound,
@@ -963,6 +1118,8 @@ export class RoomManager {
       const state: RoomStatePayload = {
         code: room.code,
         phase: room.phase,
+        roundStage: room.roundStage,
+        finalCheckPendingIds: room.finalCheckPendingIds,
         settings: room.settings,
         players: publicPlayers,
         myPlayerId: player.id,

@@ -4,6 +4,7 @@ import nspell from 'nspell';
 export interface DictionaryAnalysis {
   isValidWord: boolean;
   normalizedWord: string;
+  autoCorrectedFrom?: string;
   exactMatch: boolean;
   isCompound: boolean;
   compoundParts?: string[];
@@ -12,14 +13,12 @@ export interface DictionaryAnalysis {
   correctedCaseForm?: string;
   eszettHint?: string;
   suggestions: string[];
-  estimatedBaseRarity: number; // 10 (common) to 98 (very rare)
+  estimatedBaseRarity: number;
   explanation: string;
 }
 
-// Curated German proper nouns, geographical names, rare fauna/flora, loanwords, and Krillion favorites
-// that Hunspell base dictionaries sometimes omit or treat as non-standard.
 const SUPPLEMENTAL_GERMAN_WORDS: string[] = [
-  // Deutsche & DACH-Städte (-burg, -berg, -stadt, -furt, etc.)
+  // Städte & Länder
   'Hamburg', 'Berlin', 'München', 'Köln', 'Frankfurt', 'Stuttgart', 'Düsseldorf', 'Leipzig',
   'Dortmund', 'Essen', 'Bremen', 'Dresden', 'Hannover', 'Nürnberg', 'Duisburg', 'Bochum',
   'Wuppertal', 'Bielefeld', 'Bonn', 'Münster', 'Karlsruhe', 'Mannheim', 'Augsburg', 'Wiesbaden',
@@ -28,82 +27,56 @@ const SUPPLEMENTAL_GERMAN_WORDS: string[] = [
   'Kassel', 'Hagen', 'Saarbrücken', 'Hamm', 'Potsdam', 'Ludwigshafen', 'Oldenburg', 'Leverkusen',
   'Osnabrück', 'Solingen', 'Heidelberg', 'Herne', 'Neuss', 'Darmstadt', 'Paderborn', 'Regensburg',
   'Ingolstadt', 'Würzburg', 'Fürth', 'Wolfsburg', 'Offenbach', 'Ulm', 'Heilbronn', 'Pforzheim',
-  'Göttingen', 'Bottrop', 'Trier', 'Recklinghausen', 'Reutlingen', 'Bremerhaven', 'Koblenz',
-  'Erlangen', 'Jena', 'Remscheid', 'Salzgitter', 'Siegen', 'Hildesheim', 'Cottbus', 'Gera',
-  'Flensburg', 'Lüneburg', 'Brandenburg', 'Aschaffenburg', 'Quedlinburg', 'Naumburg', 'Coburg',
-  'Marburg', 'Offenburg', 'Rothenburg', 'Wittenberg', 'Bamberg', 'Passau', 'Weimar', 'Schwerin',
-  'Konstanz', 'Tübingen', 'Bayreuth', 'Landshut', 'Zwickau', 'Plauen', 'Greifswald', 'Stralsund',
-  'Wismar', 'Worms', 'Speyer', 'Fulda', 'Gießen', 'Baden-Baden', 'Garmisch', 'Norderney',
-  'Wien', 'Graz', 'Linz', 'Salzburg', 'Innsbruck', 'Klagenfurt', 'Bregenz', 'Villach', 'Wels',
-  'Zürich', 'Genf', 'Basel', 'Lausanne', 'Bern', 'Winterthur', 'Luzern', 'St. Gallen', 'Lugano',
-  'Vaduz', 'Luxemburg', 'Bozen', 'Meran',
-  // Internationale Städte
-  'Tokio', 'Kyoto', 'Osaka', 'Sapporo', 'Oslo', 'Kairo', 'Porto', 'Quito', 'Bilbao', 'Palermo',
-  'Toronto', 'Chicago', 'San Francisco', 'Mexiko-Stadt', 'Montevideo', 'Santiago', 'Valparaíso',
-  'Timbuktu', 'Marrakesch', 'Reykjavík', 'Reykjavik', 'Helsinki', 'Tallinn', 'Riga', 'Vilnius',
-  'Prag', 'Warschau', 'Budapest', 'Bukarest', 'Sofia', 'Athen', 'Rom', 'Mailand', 'Venedig',
-  'Neapel', 'Florenz', 'Turin', 'Madrid', 'Barcelona', 'Sevilla', 'Valencia', 'Lissabon',
-  'Paris', 'Lyon', 'Marseille', 'Nizza', 'Bordeaux', 'Brüssel', 'Antwerpen', 'Brügge',
-  'Amsterdam', 'Rotterdam', 'Utrecht', 'London', 'Edinburgh', 'Dublin', 'Kopenhagen', 'Stockholm',
-  'Göteborg', 'Malmö', 'Bergen', 'Tromsø', 'Monaco', 'Nairobi', 'Kapstadt', 'Sydney', 'Melbourne',
-  // Länder & Regionen
-  'Deutschland', 'Österreich', 'Schweiz', 'Liechtenstein', 'Luxemburg', 'Frankreich', 'Italien',
-  'Spanien', 'Portugal', 'Belgien', 'Niederlande', 'Dänemark', 'Norwegen', 'Schweden', 'Finnland',
-  'Island', 'Irland', 'Polen', 'Tschechien', 'Slowakei', 'Ungarn', 'Rumänien', 'Bulgarien',
-  'Griechenland', 'Kroatien', 'Slowenien', 'Serbien', 'Bosnien', 'Montenegro', 'Albanien',
-  'Estland', 'Lettland', 'Litauen', 'Ukraine', 'Moldau', 'Malta', 'Zypern', 'Andorra', 'San Marino',
-  'Japan', 'China', 'Indien', 'Brasilien', 'Argentinien', 'Chile', 'Peru', 'Kolumbien', 'Ecuador',
-  'Bolivien', 'Uruguay', 'Paraguay', 'Mexiko', 'Kanada', 'Australien', 'Neuseeland', 'Ägypten',
-  'Marokko', 'Tunesien', 'Kenia', 'Tansania', 'Namibia', 'Südafrika', 'Madagaskar', 'Bhutan',
-  'Nepal', 'Mongolei', 'Vietnam', 'Thailand', 'Indonesien', 'Malaysia', 'Singapur', 'Südkorea',
-  // Meeres- und seltene Tiere
-  'Blobfisch', 'Quastenflosser', 'Nautilus', 'Axolotl', 'Schnabeltier', 'Bärtierchen', 'Tardigrade',
+  'Göttingen', 'Trier', 'Koblenz', 'Erlangen', 'Jena', 'Flensburg', 'Lüneburg', 'Brandenburg',
+  'Aschaffenburg', 'Quedlinburg', 'Naumburg', 'Coburg', 'Marburg', 'Offenburg', 'Rothenburg',
+  'Wittenberg', 'Bamberg', 'Passau', 'Weimar', 'Schwerin', 'Konstanz', 'Tübingen', 'Bayreuth',
+  'Wien', 'Graz', 'Linz', 'Salzburg', 'Innsbruck', 'Klagenfurt', 'Bregenz', 'Zürich', 'Genf',
+  'Basel', 'Lausanne', 'Bern', 'Luzern', 'Vaduz', 'Luxemburg', 'Tokio', 'Kyoto', 'Osaka',
+  'Sapporo', 'Oslo', 'Kairo', 'Porto', 'Quito', 'Bilbao', 'Palermo', 'Toronto', 'Chicago',
+  'Monaco', 'Timbuktu', 'Marrakesch', 'Reykjavik', 'Helsinki', 'Prag', 'Warschau', 'Budapest',
+  'Athen', 'Rom', 'Mailand', 'Venedig', 'Madrid', 'Barcelona', 'Lissabon', 'Paris', 'Brüssel',
+  'Amsterdam', 'London', 'Dublin', 'Kopenhagen', 'Stockholm', 'Sydney', 'Melbourne',
+  'Deutschland', 'Österreich', 'Schweiz', 'Frankreich', 'Italien', 'Spanien', 'Portugal',
+  'Belgien', 'Niederlande', 'Dänemark', 'Norwegen', 'Schweden', 'Finnland', 'Island', 'Irland',
+  'Polen', 'Tschechien', 'Ungarn', 'Griechenland', 'Kroatien', 'Japan', 'China', 'Indien',
+  'Brasilien', 'Argentinien', 'Chile', 'Peru', 'Mexiko', 'Kanada', 'Australien', 'Neuseeland',
+  'Ägypten', 'Marokko', 'Kenia', 'Südafrika', 'Thailand', 'Vietnam', 'Indonesien',
+  // Tiere
+  'Blobfisch', 'Quastenflosser', 'Nautilus', 'Axolotl', 'Schnabeltier', 'Bärtierchen',
   'Vampirtintenfisch', 'Riemenfisch', 'Tiefseeangler', 'Riesenkalamar', 'Mantarochen', 'Hammerhai',
   'Walhai', 'Blauwal', 'Pottwal', 'Buckelwal', 'Beluga', 'Narwal', 'Dugong', 'Seekuh',
   'Seegurke', 'Seeanemone', 'Seepferdchen', 'Seeigel', 'Seestern', 'Seelöwe', 'Seehund',
-  'Krake', 'Oktopus', 'Kalmar', 'Sepia', 'Qualle', 'Leuchtqualle', 'Feuerqualle', 'Krill',
-  'Garnele', 'Hummer', 'Languste', 'Einsiedlerkrebs', 'Pfeilschwanzkrebs', 'Schwertfisch',
-  'Kugelfisch', 'Feuerfisch', 'Clownfisch', 'Muräne', 'Barrakuda', 'Thunfisch', 'Lachs', 'Forelle',
-  'Aal', 'Zitteraal', 'Rochen', 'Stachelrochen', 'Delfin', 'Orca', 'Schwertwal', 'Tümmler',
-  'Okapi', 'Tapir', 'Gürteltier', 'Faultier', 'Ameisenbär', 'Koboldmaki', 'Schuppentier',
-  'Nasenbär', 'Waschbär', 'Erdmännchen', 'Känguru', 'Koala', 'Wombat', 'Tasmanischer Teufel',
-  'Kiwi', 'Kakadu', 'Kolibri', 'Albatros', 'Pinguin', 'Flamingo', 'Pelikan', 'Tukan', 'Eisvogel',
-  'Chamäleon', 'Leguan', 'Gecko', 'Komodowaran', 'Krokodil', 'Alligator', 'Schildkröte',
-  'Gottesanbeterin', 'Hirschkäfer', 'Libelle', 'Glühwürmchen', 'Schmetterling', 'Monarchfalter',
-  // Fahrzeuge & Technik
-  'U-Boot', 'Segelboot', 'Ruderboot', 'Kajak', 'Kanu', 'Gondel', 'Luftkissenboot', 'Katamaran',
-  'Tretboot', 'Schlauchboot', 'Floß', 'Fähre', 'Eisbrecher', 'Kreuzfahrtschiff', 'U-Bahn',
-  'Straßenbahn', 'S-Bahn', 'Seilbahn', 'Zahnradbahn', 'Schwebebahn', 'Magnetschwebebahn',
-  'Hochgeschwindigkeitszug', 'Lokomotive', 'Dampflok', 'Güterzug', 'Heißluftballon', 'Zeppelin',
-  'Luftschiff', 'Segelflugzeug', 'Hubschrauber', 'Raumschiff', 'Raumfähre', 'Rakete',
-  'Einrad', 'Hochrad', 'Skateboard', 'Longboard', 'Inlineskates', 'Schlitten', 'Bob', 'Rodel',
-  'Dreirad', 'Tretroller', 'E-Scooter', 'Rikscha', 'Pferdekutsche', 'Bollerwagen', 'Schubkarre',
-  // Instrumente, Essen, Alltag, Wissenschaft
-  'Xylofon', 'Xylophon', 'Marimba', 'Vibraphon', 'Cembalo', 'Akkordeon', 'Bandoneon', 'Dudelsack',
-  'Alphorn', 'Theremin', 'Didgeridoo', 'Balalaika', 'Sitar', 'Ukulele', 'Mandoline', 'Banjo',
-  'Kontrabass', 'Violoncello', 'Cello', 'Bratsche', 'Violine', 'Geige', 'Harfe', 'Pauke',
-  'Triangel', 'Glockenspiel', 'Oboe', 'Fagott', 'Klarinette', 'Saxofon', 'Saxophon', 'Querflöte',
-  'Blockflöte', 'Panflöte', 'Okarina', 'Posaune', 'Tuba', 'Trompete', 'Waldhorn', 'Klavier',
-  'Flügel', 'Orgel', 'Kirchenorgel', 'Schlagzeug', 'Cajon', 'Tamburin', 'Maultrommel',
-  'Quiche', 'Croissant', 'Gnocchi', 'Tiramisu', 'Bruschetta', 'Paella', 'Couscous', 'Falafel',
-  'Hummus', 'Kimchi', 'Sushi', 'Ramen', 'Matcha', 'Avocado', 'Artischocke', 'Aubergine',
-  'Zucchini', 'Kohlrabi', 'Pastinake', 'Schwarzwurzel', 'Topinambur', 'Physalis', 'Kumquat',
-  'Granatapfel', 'Sternfrucht', 'Drachenfrucht', 'Litschi', 'Maracuja', 'Passionsfrucht',
-  'Kardamom', 'Kurkuma', 'Safran', 'Muskatnuss', 'Wacholder', 'Koriander', 'Estragon',
-  'Röntgen', 'Photon', 'Neutron', 'Proton', 'Elektron', 'Quark', 'Exoplanet', 'Supernova',
-  'Pulsar', 'Quasar', 'Nebel', 'Komet', 'Asteroid', 'Meteorit', 'Teleskop', 'Mikroskop',
-  'Oszilloskop', 'Barometer', 'Hygrometer', 'Thermometer', 'Seismograf', 'Kompass', 'Sextant',
-  // Besondere & zusammengesetzte Wörter
-  'Schifffahrt', 'Sauerstoffflasche', 'Balletttänzer', 'Kaffeeernte', 'Seeelefant', 'Teeei',
-  'Fussball', 'Schneeengel', 'Brennnessel', 'Stoffetzen', 'Pappplakat', 'Flussschifffahrt',
-  'Donaudampfschiff', 'Kühlschrank', 'Staubsauger', 'Geschirrspüler', 'Waschmaschine',
-  'Kaffeemaschine', 'Wasserkocher', 'Mikrowelle', 'Toaster', 'Föhn', 'Bügeleisen',
-  'Schraubendreher', 'Schraubenzieher', 'Rohrzange', 'Wasserwaage', 'Zollstock', 'Maßband',
-  'Bohrmaschine', 'Stichsäge', 'Kreissäge', 'Schleifpapier', 'Seitenschneider', 'Kombizange',
-  'Inbusschlüssel', 'Drehmomentschlüssel', 'Lötkolben', 'Multimeter', 'Hobel', 'Meißel',
+  'Krake', 'Oktopus', 'Kalmar', 'Sepia', 'Qualle', 'Leuchtqualle', 'Krill', 'Garnele', 'Hummer',
+  'Languste', 'Einsiedlerkrebs', 'Pfeilschwanzkrebs', 'Schwertfisch', 'Kugelfisch', 'Feuerfisch',
+  'Clownfisch', 'Muräne', 'Barrakuda', 'Thunfisch', 'Lachs', 'Forelle', 'Zitteraal', 'Rochen',
+  'Delfin', 'Orca', 'Schwertwal', 'Tümmler', 'Okapi', 'Tapir', 'Gürteltier', 'Faultier',
+  'Ameisenbär', 'Koboldmaki', 'Schuppentier', 'Nasenbär', 'Waschbär', 'Erdmännchen', 'Känguru',
+  'Koala', 'Wombat', 'Kiwi', 'Kakadu', 'Kolibri', 'Albatros', 'Pinguin', 'Flamingo', 'Pelikan',
+  'Tukan', 'Eisvogel', 'Chamäleon', 'Leguan', 'Gecko', 'Komodowaran', 'Krokodil', 'Schildkröte',
+  // Alltag, Essen, Technik, Instrumente
+  'U-Boot', 'Segelboot', 'Ruderboot', 'Kajak', 'Kanu', 'Gondel', 'Katamaran', 'Tretboot',
+  'Schlauchboot', 'Floß', 'Fähre', 'Eisbrecher', 'U-Bahn', 'Straßenbahn', 'S-Bahn', 'Seilbahn',
+  'Schwebebahn', 'Magnetschwebebahn', 'Heißluftballon', 'Zeppelin', 'Segelflugzeug', 'Hubschrauber',
+  'Raumschiff', 'Rakete', 'Einrad', 'Skateboard', 'Longboard', 'Inlineskates', 'Schlitten',
+  'Tretroller', 'E-Scooter', 'Rikscha', 'Schubkarre', 'Bollerwagen',
+  'Xylofon', 'Xylophon', 'Marimba', 'Vibraphon', 'Cembalo', 'Akkordeon', 'Dudelsack', 'Alphorn',
+  'Theremin', 'Didgeridoo', 'Balalaika', 'Sitar', 'Ukulele', 'Mandoline', 'Banjo', 'Kontrabass',
+  'Cello', 'Bratsche', 'Violine', 'Geige', 'Harfe', 'Pauke', 'Triangel', 'Glockenspiel',
+  'Oboe', 'Fagott', 'Klarinette', 'Saxofon', 'Saxophon', 'Querflöte', 'Blockflöte', 'Panflöte',
+  'Posaune', 'Tuba', 'Trompete', 'Klavier', 'Flügel', 'Orgel', 'Schlagzeug', 'Cajon', 'Tamburin',
+  'Quiche', 'Croissant', 'Gnocchi', 'Tiramisu', 'Paella', 'Couscous', 'Falafel', 'Hummus',
+  'Kimchi', 'Sushi', 'Ramen', 'Matcha', 'Avocado', 'Artischocke', 'Aubergine', 'Zucchini',
+  'Kohlrabi', 'Pastinake', 'Schwarzwurzel', 'Topinambur', 'Physalis', 'Kumquat', 'Granatapfel',
+  'Sternfrucht', 'Drachenfrucht', 'Litschi', 'Maracuja', 'Kurkuma', 'Safran', 'Koriander',
+  'Kühlschrank', 'Gefrierfach', 'Butterbrot', 'Marmelade', 'Frischkäse', 'Joghurt', 'Müsli',
+  'Cornflakes', 'Haferflocken', 'Spiegelei', 'Rührei', 'Pfannkuchen', 'Brötchen', 'Brezel',
+  'Schraubendreher', 'Bohrmaschine', 'Wasserwaage', 'Zollstock', 'Staubsauger', 'Kaffeemaschine',
+  'Spülmaschine', 'Waschmaschine', 'Toaster', 'Mikrowelle', 'Zahnbürste', 'Zahnpasta',
+  'Shampoo', 'Duschgel', 'Handtuch', 'Föhn', 'Rasierer', 'Klobürste', 'Toilettenpapier',
+  'Schifffahrt', 'Sauerstoffflasche', 'Balletttänzer', 'Brennnessel', 'Süßigkeit', 'Gummibärchen',
+  'Schokolade', 'Chips', 'Popcorn', 'Lakritz', 'Kaugummi', 'Bonbon', 'Lutscher', 'Eiscreme',
 ];
 
-// Very common everyday words that receive lower "Plankton" rarity points
 const COMMON_WORDS_SET = new Set<string>([
   'hund', 'katze', 'maus', 'fisch', 'vogel', 'pferd', 'kuh', 'schwein', 'tier', 'löwe', 'tiger',
   'bär', 'wolf', 'fuchs', 'hase', 'ente', 'huhn', 'schaf', 'ziege', 'affe', 'elefant', 'giraffe',
@@ -124,6 +97,29 @@ const COMMON_WORDS_SET = new Set<string>([
 ]);
 
 const FUGENLAUTE = ['', 's', 'es', 'n', 'en', 'e', 'er', 'ens'];
+
+/**
+ * Computes Damerau-Levenshtein distance (includes adjacent character transpositions as distance 1)
+ */
+function damerauLevenshtein(a: string, b: string): number {
+  const alen = a.length;
+  const blen = b.length;
+  if (Math.abs(alen - blen) > 2) return 99;
+  const dp: number[][] = Array.from({ length: alen + 1 }, () => Array(blen + 1).fill(0));
+  for (let i = 0; i <= alen; i++) dp[i][0] = i;
+  for (let j = 0; j <= blen; j++) dp[0][j] = j;
+
+  for (let i = 1; i <= alen; i++) {
+    for (let j = 1; j <= blen; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return dp[alen][blen];
+}
 
 class GermanDictionaryEngine {
   private spell: ReturnType<typeof nspell>;
@@ -155,18 +151,11 @@ class GermanDictionaryEngine {
   }
 
   private isValidGermanChars(word: string): boolean {
-    // Allow German letters, optional single hyphen inside compound (e.g. U-Boot, E-Gitarre), no leading/trailing hyphen
     return /^[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*$/.test(word);
   }
 
-  /**
-   * Recursive German compound word decomposition (Komposita-Zerlegung).
-   * Supports noun+noun, adj+noun, verb-stem+noun, and Fugenlaute (-s-, -es-, -n-, -en-, -e-, -er-, -ens-).
-   */
   public decomposeCompound(word: string, depth = 0): string[] | null {
-    if (depth > 3) return null;
-    if (word.length < 6) return null;
-
+    if (depth > 3 || word.length < 6) return null;
     const cacheKey = `${depth}:${word}`;
     if (this.compoundCache.has(cacheKey)) {
       return this.compoundCache.get(cacheKey) ?? null;
@@ -174,15 +163,12 @@ class GermanDictionaryEngine {
 
     const isStartsUpper = /^[A-ZÄÖÜ]/.test(word);
 
-    // Try splitting at every position where both sides are at least 3 chars
     for (let i = 3; i <= word.length - 3; i++) {
       const leftRaw = word.slice(0, i);
       const rightRaw = word.slice(i);
-
-      // Right part as German noun (if whole word is capitalized) or lowercase/as-is
       const rightCandidate = isStartsUpper ? this.capitalizeFirst(rightRaw) : rightRaw.toLowerCase();
+
       if (!this.isSingleTokenValid(rightCandidate)) {
-        // Also allow right part to itself be a compound if length >= 6 and depth <= 1
         let rightParts: string[] | null = null;
         if (depth <= 1 && rightRaw.length >= 6) {
           rightParts = this.decomposeCompound(rightCandidate, depth + 1);
@@ -212,7 +198,6 @@ class GermanDictionaryEngine {
 
   private matchLeftPart(leftRaw: string, depth: number): string[] | null {
     const leftLower = leftRaw.toLowerCase();
-
     for (const fuge of FUGENLAUTE) {
       if (fuge && !leftLower.endsWith(fuge)) continue;
       const stem = fuge ? leftRaw.slice(0, leftRaw.length - fuge.length) : leftRaw;
@@ -221,28 +206,138 @@ class GermanDictionaryEngine {
       const stemCap = this.capitalizeFirst(stem);
       const stemLow = stem.toLowerCase();
 
-      // 1. Direct noun or adjective/adverb stem
       if (this.isSingleTokenValid(stemCap)) return [stemCap];
       if (this.isSingleTokenValid(stemLow)) return [stemLow];
 
-      // 2. Verb stem + -en / -n (e.g. Bohr + maschine -> bohren, Schreib + tisch -> schreiben)
       if (!fuge) {
         if (this.isSingleTokenValid(stemLow + 'en')) return [stemLow + 'en'];
         if (this.isSingleTokenValid(stemLow + 'n')) return [stemLow + 'n'];
         if (stemLow.endsWith('e') && this.isSingleTokenValid(stemLow + 'n')) return [stemLow + 'n'];
       }
 
-      // 3. Recursive compound on left side (e.g. Hochgeschwindigkeit + s + zug)
       if (depth <= 1 && stem.length >= 6) {
         const leftSub = this.decomposeCompound(stemCap, depth + 1);
         if (leftSub) return leftSub;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Checks if an input word is an *obvious* typo of a real German word.
+   * Only returns a match when unambiguous (casing, ß/ss, ae/oe/ue umlaut expansion, or unique distance-1 typo on >= 5-char words).
+   */
+  private findObviousCorrection(
+    trimmed: string,
+    preferWords?: string[]
+  ): { corrected: string; isCompound: boolean; compoundParts?: string[]; reason: string } | null {
+    // A) Capitalization-only difference (e.g. "qualle" -> "Qualle", "tiefseefisch" -> "Tiefseefisch")
+    const capForm = this.capitalizeFirst(trimmed.toLowerCase());
+    if (trimmed !== capForm) {
+      const supp = this.supplementalLowerMap.get(trimmed.toLowerCase());
+      if (supp) {
+        return { corrected: supp, isCompound: false, reason: 'Großschreibung korrigiert' };
+      }
+      if (this.isSingleTokenValid(capForm)) {
+        return { corrected: capForm, isCompound: false, reason: 'Großschreibung korrigiert' };
+      }
+      const comp = this.decomposeCompound(capForm);
+      if (comp) {
+        return { corrected: capForm, isCompound: true, compoundParts: comp, reason: 'Großschreibung korrigiert' };
+      }
+    }
+
+    const lowerForm = trimmed.toLowerCase();
+    if (trimmed !== lowerForm && this.isSingleTokenValid(lowerForm)) {
+      return { corrected: lowerForm, isCompound: false, reason: 'Kleinschreibung korrigiert' };
+    }
+
+    // B) ß / ss swap
+    const eszettCandidates = [
+      trimmed.replace(/ss/g, 'ß'),
+      trimmed.replace(/ß/g, 'ss'),
+      capForm.replace(/ss/g, 'ß'),
+      capForm.replace(/ß/g, 'ss'),
+    ];
+    for (const v of eszettCandidates) {
+      if (v === trimmed) continue;
+      if (this.isSingleTokenValid(v)) {
+        return { corrected: v, isCompound: false, reason: 'ß/ss-Schreibung korrigiert' };
+      }
+    }
+
+    // C) Umlaut digraphs (ae -> ä, oe -> ö, ue -> ü)
+    if (/(ae|oe|ue)/i.test(trimmed)) {
+      const umlauted = trimmed
+        .replace(/Ae/g, 'Ä')
+        .replace(/Oe/g, 'Ö')
+        .replace(/Ue/g, 'Ü')
+        .replace(/ae/g, 'ä')
+        .replace(/oe/g, 'ö')
+        .replace(/ue/g, 'ü');
+      const umlautCap = this.capitalizeFirst(umlauted);
+      for (const cand of [umlauted, umlautCap]) {
+        if (cand !== trimmed) {
+          if (this.isSingleTokenValid(cand)) {
+            return { corrected: cand, isCompound: false, reason: 'Umlaut korrigiert' };
+          }
+          const comp = this.decomposeCompound(cand);
+          if (comp) {
+            return { corrected: cand, isCompound: true, compoundParts: comp, reason: 'Umlaut korrigiert' };
+          }
+        }
+      }
+    }
+
+    // D) Obvious single-character typo (Damerau-Levenshtein === 1) for words >= 5 letters
+    if (trimmed.length >= 5) {
+      // First check if there is an exact distance-1 match in prompt-preferred words
+      if (preferWords && preferWords.length > 0) {
+        const prefMatches = new Set<string>();
+        for (const pw of preferWords) {
+          if (damerauLevenshtein(lowerForm, pw.toLowerCase()) === 1) {
+            prefMatches.add(this.supplementalLowerMap.get(pw.toLowerCase()) ?? this.capitalizeFirst(pw));
+          }
+        }
+        if (prefMatches.size === 1) {
+          const only = Array.from(prefMatches)[0];
+          return { corrected: only, isCompound: false, reason: 'Tippfehler automatisch korrigiert' };
+        }
+      }
+
+      // Check Hunspell suggestions at Damerau-Levenshtein distance === 1
+      const rawSuggestions = this.spell.suggest(capForm).concat(this.spell.suggest(lowerForm));
+      const dist1Candidates = new Set<string>();
+      for (const s of rawSuggestions) {
+        if (s.includes(' ') || s.includes('-')) continue;
+        const d = damerauLevenshtein(lowerForm, s.toLowerCase());
+        if (d === 1 && this.isSingleTokenValid(s)) {
+          dist1Candidates.add(s);
+        }
+      }
+
+      // Also check supplemental dictionary for distance-1 matches (e.g. "Qustenfosser" -> "Quastenflosser")
+      for (const sw of this.supplementalSet) {
+        if (damerauLevenshtein(lowerForm, sw.toLowerCase()) === 1) {
+          dist1Candidates.add(sw);
+        }
+      }
+
+      // Only auto-correct if there is a SINGLE unambiguous match!
+      if (dist1Candidates.size === 1) {
+        const only = Array.from(dist1Candidates)[0];
+        return { corrected: only, isCompound: false, reason: 'Tippfehler automatisch korrigiert' };
       }
     }
 
     return null;
   }
 
-  public analyzeWord(rawInput: string, customWords: string[] = []): DictionaryAnalysis {
+  public analyzeWord(
+    rawInput: string,
+    customWords: string[] = [],
+    preferWords?: string[]
+  ): DictionaryAnalysis {
     const trimmed = rawInput.trim();
     if (!trimmed) {
       return {
@@ -258,7 +353,6 @@ class GermanDictionaryEngine {
       };
     }
 
-    // Check custom words added by host first
     const customMatch = customWords.find(
       (cw) => cw.trim().toLowerCase() === trimmed.toLowerCase()
     );
@@ -272,7 +366,7 @@ class GermanDictionaryEngine {
         caseMismatchOnly: false,
         suggestions: [],
         estimatedBaseRarity: 75,
-        explanation: 'Eigenes Wort aus der Raum-Wortliste akzeptiert.',
+        explanation: 'Eigenes Wort akzeptiert.',
       };
     }
 
@@ -286,11 +380,11 @@ class GermanDictionaryEngine {
         caseMismatchOnly: false,
         suggestions: [],
         estimatedBaseRarity: 0,
-        explanation: 'Ungültige Zeichen: Bitte verwende nur deutsche Buchstaben.',
+        explanation: 'Nur deutsche Buchstaben erlaubt.',
       };
     }
 
-    // Handle hyphenated words like U-Boot, E-Gitarre, Baden-Baden
+    // Hyphenated words
     if (trimmed.includes('-')) {
       if (this.isSingleTokenValid(trimmed)) {
         return {
@@ -303,12 +397,16 @@ class GermanDictionaryEngine {
           caseMismatchOnly: false,
           suggestions: [],
           estimatedBaseRarity: this.estimateBaseRarity(trimmed, true, 2),
-          explanation: 'Gültiges zusammengesetztes Wort mit Bindestrich.',
+          explanation: 'Gültig.',
         };
       }
       const parts = trimmed.split('-');
       const allPartsValid = parts.every(
-        (p) => p.length >= 1 && (p.length === 1 ? /^[A-ZÄÖÜ]$/.test(p) : this.isSingleTokenValid(p) || this.isSingleTokenValid(this.capitalizeFirst(p)))
+        (p) =>
+          p.length >= 1 &&
+          (p.length === 1
+            ? /^[A-ZÄÖÜ]$/.test(p)
+            : this.isSingleTokenValid(p) || this.isSingleTokenValid(this.capitalizeFirst(p)))
       );
       if (allPartsValid && parts.length <= 3) {
         return {
@@ -326,7 +424,7 @@ class GermanDictionaryEngine {
       }
     }
 
-    // 1. Direct exact Hunspell / Supplemental dictionary match
+    // 1. Exact dictionary match
     if (this.isSingleTokenValid(trimmed)) {
       return {
         isValidWord: true,
@@ -341,7 +439,7 @@ class GermanDictionaryEngine {
       };
     }
 
-    // 2. Compound decomposition (Komposita-Zerlegung)
+    // 2. Compound decomposition
     const compoundParts = this.decomposeCompound(trimmed);
     if (compoundParts && compoundParts.length >= 2) {
       return {
@@ -354,72 +452,33 @@ class GermanDictionaryEngine {
         caseMismatchOnly: false,
         suggestions: [],
         estimatedBaseRarity: this.estimateBaseRarity(trimmed, true, compoundParts.length),
-        explanation: `Gültiges deutsches Kompositum (${compoundParts.join(' + ')}).`,
+        explanation: `Kompositum (${compoundParts.join(' + ')}).`,
       };
     }
 
-    // 3. Check if ONLY capitalization is wrong (e.g. "haus" instead of "Haus", or "tiefseefisch" instead of "Tiefseefisch")
-    const capForm = this.capitalizeFirst(trimmed.toLowerCase());
-    if (trimmed !== capForm) {
-      const capSupplemental = this.supplementalLowerMap.get(trimmed.toLowerCase());
-      if (capSupplemental || this.isSingleTokenValid(capForm) || this.decomposeCompound(capForm)) {
-        const rightCasing = capSupplemental ?? capForm;
-        return {
-          isValidWord: false,
-          normalizedWord: trimmed,
-          exactMatch: false,
-          isCompound: false,
-          isCustomWord: false,
-          caseMismatchOnly: true,
-          correctedCaseForm: rightCasing,
-          suggestions: [rightCasing],
-          estimatedBaseRarity: 0,
-          explanation: `Achte auf die deutsche Großschreibung: „${rightCasing}“ wird großgeschrieben.`,
-        };
-      }
-    }
-
-    // Check if lowercase form is valid when user capitalized a verb/adjective unnecessarily (e.g. "Gehen" vs "gehen")
-    const lowerForm = trimmed.toLowerCase();
-    if (trimmed !== lowerForm && this.isSingleTokenValid(lowerForm)) {
+    // 3. Obvious typo auto-correction (ONLY when unambiguously clear!)
+    const obvious = this.findObviousCorrection(trimmed, preferWords);
+    if (obvious) {
       return {
-        isValidWord: false,
-        normalizedWord: trimmed,
+        isValidWord: true,
+        normalizedWord: obvious.corrected,
+        autoCorrectedFrom: trimmed,
         exactMatch: false,
-        isCompound: false,
+        isCompound: obvious.isCompound,
+        compoundParts: obvious.compoundParts,
         isCustomWord: false,
-        caseMismatchOnly: true,
-        correctedCaseForm: lowerForm,
-        suggestions: [lowerForm],
-        estimatedBaseRarity: 0,
-        explanation: `Achte auf Kleinschreibung: „${lowerForm}“ wird im Deutschen kleingeschrieben.`,
+        caseMismatchOnly: false,
+        suggestions: [],
+        estimatedBaseRarity: this.estimateBaseRarity(
+          obvious.corrected,
+          obvious.isCompound,
+          obvious.compoundParts?.length ?? 1
+        ),
+        explanation: `${obvious.reason}: „${trimmed}“ → „${obvious.corrected}“.`,
       };
     }
 
-    // 4. Check ß / ss orthography mistakes (e.g. "Strasse" -> "Straße", "Fluss" vs "Fluß")
-    if (trimmed.includes('ss') || trimmed.includes('ß')) {
-      const swappedVariants: string[] = [];
-      if (trimmed.includes('ss')) swappedVariants.push(trimmed.replace(/ss/g, 'ß'));
-      if (trimmed.includes('ß')) swappedVariants.push(trimmed.replace(/ß/g, 'ss'));
-      for (const variant of swappedVariants) {
-        if (this.isSingleTokenValid(variant) || this.decomposeCompound(variant)) {
-          return {
-            isValidWord: false,
-            normalizedWord: trimmed,
-            exactMatch: false,
-            isCompound: false,
-            isCustomWord: false,
-            caseMismatchOnly: false,
-            eszettHint: variant,
-            suggestions: [variant],
-            estimatedBaseRarity: 0,
-            explanation: `Rechtschreibhinweis (ß/ss): Nach aktueller deutscher Rechtschreibung schreibt man „${variant}“.`,
-          };
-        }
-      }
-    }
-
-    // 5. Not valid -> collect helpful Hunspell spelling suggestions
+    // 4. Ambiguous or invalid word -> reject with suggestion if available
     const rawSuggestions = this.spell.suggest(trimmed).slice(0, 3);
     return {
       isValidWord: false,
@@ -432,7 +491,7 @@ class GermanDictionaryEngine {
       estimatedBaseRarity: 0,
       explanation:
         rawSuggestions.length > 0
-          ? `„${trimmed}“ wurde nicht im deutschen Wörterbuch gefunden. Meintest du ${rawSuggestions.map((s) => `„${s}“`).join(' oder ')}?`
+          ? `„${trimmed}“ nicht eindeutig erkannt. Meintest du ${rawSuggestions.map((s) => `„${s}“`).join(' oder ')}?`
           : `„${trimmed}“ ist kein anerkanntes deutsches Wort.`,
     };
   }
@@ -440,9 +499,9 @@ class GermanDictionaryEngine {
   private estimateBaseRarity(word: string, isCompound: boolean, partsCount: number): number {
     const lower = word.toLowerCase();
     if (COMMON_WORDS_SET.has(lower)) {
-      return 12; // Plankton
+      return 12;
     }
-    let score = 32; // Base Schwarmfisch
+    let score = 32;
     if (word.length >= 8) score += 10;
     if (word.length >= 12) score += 12;
     if (word.length >= 16) score += 10;

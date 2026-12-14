@@ -18,16 +18,12 @@ export interface PromptDefinition {
   mode: 'semantic' | 'structural';
   commonExamples: string[];
   rareExamples: string[];
-  // Lowercase words mapped to tier scores
   commonWords?: string[];
   mediumWords?: string[];
   rareWords?: string[];
   krillionWords?: string[];
-  // Compound suffixes (e.g., 'fisch', 'hai') that automatically validate compounds
   compoundHeads?: string[];
-  // Must be capitalized German noun?
   requireNoun?: boolean;
-  // Deterministic structural validation
   structuralCheck?: (
     word: string,
     analysis: DictionaryAnalysis
@@ -35,471 +31,505 @@ export interface PromptDefinition {
 }
 
 const PROMPTS: PromptDefinition[] = [
-  // ======================== TIERE & MEERESWELT ========================
+  // ======================== TIERE & NATUR ========================
   {
     id: 'tiere-meer',
     category: 'tiere',
     difficulty: 'leicht',
-    promptText: 'Nenne ein Tier, das im Meer lebt',
-    constraintHint: 'Substantiv (z. B. Meeressäuger, Fisch, Weichtier)',
+    promptText: 'Ein Tier im Meer',
+    constraintHint: 'Meerestier oder Fisch',
     mode: 'semantic',
     requireNoun: true,
     commonExamples: ['Fisch', 'Hai', 'Wal', 'Delfin'],
-    rareExamples: ['Quastenflosser', 'Vampirtintenfisch', 'Dugong'],
+    rareExamples: ['Quastenflosser', 'Dugong', 'Nautilus'],
     commonWords: ['fisch', 'hai', 'wal', 'delfin', 'delphin', 'krabbe', 'krebs', 'qualle', 'oktopus', 'krake', 'seestern', 'seehund', 'robbe'],
-    mediumWords: ['rochen', 'thunfisch', 'lachs', 'schwertfisch', 'kugelfisch', 'seepferdchen', 'hummer', 'languste', 'garnele', 'muräne', 'seelöwe', 'orca', 'schwertwal', 'blauwal', 'pottwal', 'buckelwal', 'seeigel', 'muschel', 'austern', 'auster', 'sepia', 'kalmar', 'aal', 'zitteraal', 'hammerhai', 'walhai', 'clownfisch', 'feuerfisch', 'barrakuda', 'seekuh', 'krill'],
-    rareWords: ['mantarochen', 'narwal', 'beluga', 'tümmler', 'seegurke', 'seeanemone', 'einsiedlerkrebs', 'nautilus', 'riesenkalamar', 'leuchtqualle', 'feuerqualle', 'stachelrochen', 'koralle', 'schwamm', 'meeresschildkröte', 'langusten', 'makrele', 'hering', 'kabeljau', 'dorsch', 'scholle', 'flunder', 'stör', 'marlin'],
-    krillionWords: ['quastenflosser', 'vampirtintenfisch', 'dugong', 'blobfisch', 'riemenfisch', 'tiefseeangler', 'pfeilschwanzkrebs', 'bärtierchen', 'seefeder', 'glasfisch', 'fangzahnfisch', 'pelikanaal', 'mondfisch'],
-    compoundHeads: ['fisch', 'hai', 'wal', 'rochen', 'krabbe', 'krebs', 'qualle', 'muschel', 'robbe', 'delfin', 'delphin', 'kalmar', 'kalamar', 'oktopus', 'aal', 'stern', 'garnele', 'schnecke', 'schildkröte'],
+    mediumWords: ['rochen', 'thunfisch', 'lachs', 'schwertfisch', 'kugelfisch', 'seepferdchen', 'hummer', 'languste', 'garnele', 'muräne', 'seelöwe', 'orca', 'schwertwal', 'blauwal', 'pottwal', 'buckelwal', 'seeigel', 'muschel', 'auster', 'sepia', 'kalmar', 'aal', 'zitteraal', 'hammerhai', 'walhai', 'clownfisch', 'feuerfisch', 'barrakuda', 'seekuh', 'krill'],
+    rareWords: ['mantarochen', 'narwal', 'beluga', 'tümmler', 'seegurke', 'seeanemone', 'einsiedlerkrebs', 'nautilus', 'riesenkalamar', 'leuchtqualle', 'feuerqualle', 'stachelrochen', 'koralle', 'schwamm', 'meeresschildkröte', 'makrele', 'hering', 'kabeljau', 'dorsch', 'scholle', 'flunder', 'stör', 'marlin'],
+    krillionWords: ['quastenflosser', 'vampirtintenfisch', 'dugong', 'blobfisch', 'riemenfisch', 'tiefseeangler', 'pfeilschwanzkrebs', 'bärtierchen', 'seefeder', 'glasfisch', 'mondfisch'],
+    compoundHeads: ['fisch', 'hai', 'wal', 'rochen', 'krabbe', 'krebs', 'qualle', 'muschel', 'robbe', 'delfin', 'delphin', 'kalmar', 'oktopus', 'aal', 'garnele', 'schnecke', 'schildkröte'],
   },
   {
-    id: 'tiere-doppelbuchstabe',
+    id: 'tiere-vierbeiner',
     category: 'tiere',
-    difficulty: 'mittel',
-    promptText: 'Nenne ein Tier mit einem Doppelbuchstaben im Namen',
-    constraintHint: 'Substantiv mit zwei gleichen Buchstaben direkt hintereinander (z. B. ‚Affe‘)',
-    mode: 'structural',
-    requireNoun: true,
-    commonExamples: ['Affe', 'Katze', 'Giraffe', 'Schiff'],
-    rareExamples: ['Gürteltier', 'Büffel', 'Rüsselkäfer'],
-    structuralCheck: (word) => {
-      if (!/(.)\1/i.test(word)) {
-        return { ok: false, reason: 'Das Wort enthält keinen Doppelbuchstaben.' };
-      }
-      // Verify it's actually an animal
-      const lower = word.toLowerCase();
-      const animals = new Set([
-        'affe', 'giraffe', 'dackel', 'pudel', 'mops', 'otter', 'fischotter', 'biber', 'büffel',
-        'nilpferd', 'flusspferd', 'schaf', 'lamm', 'widder', 'ziege', 'bock', 'kuh', 'bulle',
-        'stier', 'schwein', 'wildschwein', 'kaninchen', 'rammler', 'haselmaus', 'ratte', 'wanderratte',
-        'hamster', 'meerschweinchen', 'frettchen', 'wiesel', 'marder', 'dachshund', 'wolf', 'fuchs',
-        'waschbär', 'nasenbär', 'gürteltier', 'faultier', 'schuppentier', 'ameisenbär', 'känguru',
-        'wallaby', 'wombat', 'koala', 'schnabeltier', 'ameise', 'biene', 'hummel', 'wespe', 'hornisse',
-        'fliege', 'mücke', 'stechimme', 'libelle', 'grille', 'heuschrecke', 'schabe', 'käfer',
-        'hirschkäfer', 'marienkäfer', 'maikäfer', 'mistkäfer', 'raupe', 'schmetterling', 'motte',
-        'spinne', 'vogelspinne', 'tarantel', 'skorpion', 'zecke', 'assel', 'kellerassel', 'regenwurm',
-        'schnecke', 'weinbergschnecke', 'nacktschnecke', 'qualle', 'feuersalamander', 'kröte',
-        'erdkröte', 'frosch', 'laubfrosch', 'wasserfrosch', 'schlange', 'klapperschlange', 'ringelnatter',
-        'kreuzotter', 'python', 'anaconda', 'anakonda', 'krokodil', 'alligator', 'schildkröte',
-        'chamäleon', 'gecko', 'leguan', 'eidechse', 'spatz', 'sperling', 'amsel', 'drossel',
-        'fink', 'rotkehlchen', 'nachtigal', 'nachtigall', 'schwalbe', 'taube', 'turteltaube', 'möwe',
-        'kormoran', 'pelikan', 'flamingo', 'storch', 'reiher', 'kranich', 'schwan', 'ente', 'stockente',
-        'gans', 'graugans', 'huhn', 'henne', 'hahn', 'truthahn', 'pfau', 'fasan', 'wachtel', 'rebhuhn',
-        'adler', 'seeadler', 'steinadler', 'falke', 'wanderfalke', 'habicht', 'bussard', 'mäusebussard',
-        'geier', 'eule', 'schleiereule', 'uhu', 'kauz', 'specht', 'buntspecht', 'kuckuck', 'elster',
-        'krähe', 'rabe', 'dohle', 'papagei', 'wellensittich', 'kakadu', 'ara', 'kolibri', 'pinguin',
-        'kaiserpinguin', 'strauß', 'emu', 'kasuar', 'kiwi', 'albatros', 'tukan', 'pelikan', 'qualle',
-        'krill', 'hummer', 'garnele', 'aal', 'zitteraal', 'forelle', 'regenbogenforelle', 'scholle',
-        'barrakuda', 'kugelfisch', 'schwertfisch', 'hammerhai', 'mantarochen', 'tümmler', 'seepferdchen',
-        'seehund', 'seelöwe', 'walross', 'seestern', 'quastenflosser', 'axolotl', 'okapi', 'tapir',
-        'llama', 'lama', 'alpaka', 'kamel', 'dromedar', 'antilope', 'gazelle', 'gnu', 'zebra',
-        'nashorn', 'elefant', 'mammut', 'leopard', 'gepard', 'jaguar', 'puma', 'panther', 'luchs',
-        'hyäne', 'schakal', 'murmeltier', 'erdmännchen', 'chinchilla', 'lemur', 'orang-utan', 'gorilla',
-        'schimpanse', 'pavian', 'mandrill', 'makak', 'koboldmaki', 'ren', 'rentier', 'elch', 'hirsch',
-        'damhirsch', 'reh', 'gämse', 'steinbock', 'mufflon', 'igel', 'maulwurf', 'spitzmaus', 'fledermaus',
-        'flughund', 'rüsselkäfer', 'seidenraupe', 'gottesanbeterin', 'zitterrochen', 'riesenkalamar',
-      ]);
-      const heads = ['tier', 'vogel', 'fisch', 'käfer', 'schlange', 'frosch', 'kröte', 'eule', 'ente', 'gans', 'maus', 'ratte', 'spinne', 'katze', 'hund', 'bär', 'affe', 'qualle', 'krabbe', 'schnecke', 'forelle', 'sittich', 'mücke', 'fliege', 'biene', 'wespe', 'hummel', 'schwalbe', 'drossel', 'taube', 'möwe', 'falke', 'adler', 'schwein', 'pferd', 'schaf', 'ziege'];
-      const matchesAnimal = animals.has(lower) || heads.some((h) => lower.endsWith(h));
-      if (!matchesAnimal) {
-        return { ok: false, reason: `„${word}“ hat zwar einen Doppelbuchstaben, wird aber nicht eindeutig als Tier erkannt.` };
-      }
-      return { ok: true };
-    },
-  },
-  {
-    id: 'tiere-nachtaktiv',
-    category: 'tiere',
-    difficulty: 'mittel',
-    promptText: 'Nenne ein nachtaktives Tier',
-    constraintHint: 'Ein Tier, das vor allem nachts aktiv ist',
+    difficulty: 'leicht',
+    promptText: 'Ein Tier mit 4 Beinen',
+    constraintHint: 'Säugetier oder Reptil auf vier Beinen',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Eule', 'Fledermaus', 'Igel', 'Fuchs'],
-    rareExamples: ['Koboldmaki', 'Kiwi', 'Aardvark'],
-    commonWords: ['eule', 'fledermaus', 'igel', 'fuchs', 'katze', 'maus', 'ratte', 'marder', 'dachs', 'uhu'],
-    mediumWords: ['waschbär', 'schleiereule', 'waldkauz', 'steinkauz', 'flughund', 'glühwürmchen', 'motte', 'nachtfalter', 'hamster', 'siebenschläfer', 'haselmaus', 'wildschwein', 'wolf', 'luchs', 'kröte', 'feuersalamander', 'skorpion', 'hyäne', 'leopard', 'gecko'],
-    rareWords: ['nachtigal', 'nachtigall', 'ziegenmelker', 'schabrackenschakal', 'erdferkel', 'gürteltier', 'stachelschwein', 'opossum', 'chinchilla', 'spitzmaus', 'riesenflughund', 'tarsius'],
-    krillionWords: ['koboldmaki', 'kiwi', 'plumplori', 'galago', 'fingertier', 'aye-aye', 'kapuzineräffchen', 'beutelteufel', 'kakapo', 'nachtreiher', 'rohrsänger'],
-    compoundHeads: ['eule', 'kauz', 'fledermaus', 'falter', 'motte', 'maus', 'gecko', 'flughund'],
+    commonExamples: ['Hund', 'Katze', 'Pferd', 'Kuh'],
+    rareExamples: ['Okapi', 'Gürteltier', 'Schnabeltier'],
+    commonWords: ['hund', 'katze', 'pferd', 'kuh', 'schwein', 'schaf', 'ziege', 'löwe', 'tiger', 'bär', 'wolf', 'fuchs', 'hase', 'kaninchen', 'maus', 'ratte', 'elefant', 'giraffe', 'zebra', 'hirsch', 'reh', 'esel'],
+    mediumWords: ['leopard', 'gepard', 'jaguar', 'puma', 'panther', 'luchs', 'hyäne', 'kamel', 'dromedar', 'lama', 'alpaka', 'nilpferd', 'flusspferd', 'nashorn', 'krokodil', 'alligator', 'schildkröte', 'eidechse', 'chamäleon', 'leguan', 'gecko', 'igel', 'dachs', 'marder', 'otter', 'biber', 'waschbär', 'hamster', 'meerschweinchen', 'frettchen', 'eichhörnchen', 'koala', 'wombat', 'wildschwein'],
+    rareWords: ['okapi', 'tapir', 'gürteltier', 'faultier', 'ameisenbär', 'schuppentier', 'nasenbär', 'erdmännchen', 'murmeltier', 'chinchilla', 'koboldmaki', 'schnabeltier', 'antilope', 'gazelle', 'gnu', 'büffel', 'elch', 'rentier', 'steinbock', 'gämse', 'komodowaran', 'axolotl', 'feuersalamander'],
+    krillionWords: ['numbat', 'quokka', 'bilby', 'erdferkel', 'beutelteufel', 'babirusa', 'kapibara', 'capybara', 'saiga', 'kudu', 'oryx', 'karakal', 'serval', 'ozelot', 'fennek', 'vielfraß', 'hermelin'],
+    compoundHeads: ['hund', 'katze', 'pferd', 'schwein', 'bär', 'maus', 'ratte', 'hirsch', 'fuchs', 'wolf', 'ziege', 'schaf', 'krokodil', 'echse', 'tier'],
   },
   {
-    id: 'tiere-australien',
+    id: 'tiere-fliegen',
     category: 'tiere',
-    difficulty: 'schwer',
-    promptText: 'Nenne ein Tier, das natürlich in Australien vorkommt',
-    constraintHint: 'Beuteltier, Vogel, Reptil oder Meerestier aus Australien',
+    difficulty: 'leicht',
+    promptText: 'Etwas, das fliegen kann',
+    constraintHint: 'Tier, Flugzeug oder Gegenstand in der Luft',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Känguru', 'Koala', 'Krokodil'],
-    rareExamples: ['Schnabeltier', 'Kasuar', 'Numbat'],
-    commonWords: ['känguru', 'koala', 'dingo', 'krokodil', 'emu'],
-    mediumWords: ['wombat', 'schnabeltier', 'kakadu', 'wellensittich', 'wallaby', 'pelikan', 'pinguin', 'zwergpinguin', 'leierschwanz', 'kragenechse', 'salzwasserkrokodil', 'leistenschwanz', 'taipan', 'schwarze witwe', 'rotbauch-schwarzotter', 'weißer hai', 'dugong'],
-    rareWords: ['ameisenigel', 'beutelteufel', 'tasmanischer teufel', 'kookaburra', 'jägerliest', 'kasuar', 'beutelmarder', 'bilby', 'quokka', 'kurzschnabeligel', 'dornenteufel', 'blauer ringelkrake', 'seewespe', 'waran'],
-    krillionWords: ['numbat', 'beutelmulle', 'kurzkopfgleitbeutler', 'schmalfußbeutelmaus', 'riesengleitbeutler', 'nasenbeutler', 'buschhuhn', 'schwarzer schwan', 'fregattvogel', 'fetzenfisch'],
-    compoundHeads: ['känguru', 'wallaby', 'beutler', 'kakadu', 'wombat', 'schnabeltier'],
+    commonExamples: ['Vogel', 'Flugzeug', 'Biene', 'Adler'],
+    rareExamples: ['Albatros', 'Kolibri', 'Zeppelin'],
+    commonWords: ['vogel', 'adler', 'taube', 'ente', 'eule', 'spatz', 'möwe', 'schwan', 'papagei', 'fledermaus', 'biene', 'wespe', 'fliege', 'mücke', 'schmetterling', 'flugzeug', 'hubschrauber', 'helikopter', 'rakete', 'ballon', 'drachen'],
+    mediumWords: ['falke', 'habicht', 'bussard', 'geier', 'rabe', 'krähe', 'elster', 'amsel', 'drossel', 'schwalbe', 'storch', 'reiher', 'kranich', 'flamingo', 'pelikan', 'pinguin? nein', 'hummel', 'hornisse', 'libelle', 'motte', 'maikäfer', 'marienkäfer', 'glühwürmchen', 'heißluftballon', 'zeppelin', 'drohne', 'segelflugzeug', 'gleitschirm', 'fallschirm', 'frisbee', 'bumerang'],
+    rareWords: ['kolibri', 'albatros', 'tukan', 'kakadu', 'eisvogel', 'specht', 'kuckuck', 'nachtigall', 'rotkehlchen', 'flughund', 'gleithörnchen', 'fliegender fisch', 'luftschiff', 'raumschiff', 'raumfähre', 'paperflieger', 'papierflieger', 'pfeil'],
+    krillionWords: ['wanderalbatros', 'mauersegler', 'turmfalke', 'schneeeule', 'pelikan', 'fregattvogel', 'kondor', 'marabu', 'ibis', 'trappe', 'gyrocopter', 'tragschrauber'],
+    compoundHeads: ['vogel', 'adler', 'falke', 'eule', 'ente', 'gans', 'taube', 'möwe', 'falter', 'fliege', 'mücke', 'biene', 'wespe', 'flugzeug', 'ballon', 'schiff', 'flieger', 'drachen'],
   },
 
-  // ======================== GEOGRAFIE ========================
+  // ======================== ORTE & LÄNDER ========================
+  {
+    id: 'geo-stadt-de',
+    category: 'geografie',
+    difficulty: 'leicht',
+    promptText: 'Eine Stadt in Deutschland',
+    constraintHint: 'Deutscher Stadtname',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Berlin', 'Hamburg', 'München', 'Köln'],
+    rareExamples: ['Quedlinburg', 'Aschaffenburg', 'Passau'],
+    commonWords: ['berlin', 'hamburg', 'münchen', 'köln', 'frankfurt', 'stuttgart', 'düsseldorf', 'leipzig', 'dortmund', 'essen', 'bremen', 'dresden', 'hannover', 'nürnberg', 'bonn'],
+    mediumWords: ['duisburg', 'bochum', 'wuppertal', 'bielefeld', 'münster', 'karlsruhe', 'mannheim', 'augsburg', 'wiesbaden', 'braunschweig', 'chemnitz', 'kiel', 'aachen', 'halle', 'magdeburg', 'freiburg', 'lübeck', 'erfurt', 'mainz', 'rostock', 'kassel', 'potsdam', 'oldenburg', 'osnabrück', 'heidelberg', 'regensburg', 'würzburg', 'wolfsburg', 'ulm', 'trier', 'jena', 'flensburg', 'konstanz'],
+    rareWords: ['gelsenkirchen', 'mönchengladbach', 'krefeld', 'oberhausen', 'hagen', 'saarbrücken', 'hamm', 'ludwigshafen', 'leverkusen', 'solingen', 'herne', 'neuss', 'darmstadt', 'paderborn', 'ingolstadt', 'fürth', 'offenbach', 'heilbronn', 'pforzheim', 'göttingen', 'koblenz', 'erlangen', 'lüneburg', 'brandenburg', 'aschaffenburg', 'quedlinburg', 'bamberg', 'passau', 'weimar', 'schwerin', 'tübingen', 'bayreuth'],
+    krillionWords: ['naumburg', 'coburg', 'marburg', 'offenburg', 'rothenburg', 'wittenberg', 'greifswald', 'stralsund', 'wismar', 'worms', 'speyer', 'fulda', 'gießen', 'norderney', 'eckernförde', 'meersburg', 'landshut', 'zwickau', 'plauen'],
+    compoundHeads: ['burg', 'berg', 'stadt', 'furt', 'hausen', 'heim', 'dorf'],
+  },
+  {
+    id: 'geo-land-europa',
+    category: 'geografie',
+    difficulty: 'leicht',
+    promptText: 'Ein Land in Europa',
+    constraintHint: 'Europäischer Staat',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Deutschland', 'Frankreich', 'Italien', 'Spanien'],
+    rareExamples: ['Slowenien', 'Estland', 'Andorra'],
+    commonWords: ['deutschland', 'österreich', 'schweiz', 'frankreich', 'italien', 'spanien', 'portugal', 'niederlande', 'belgien', 'dänemark', 'norwegen', 'schweden', 'finnland', 'polen', 'griechenland', 'irland', 'großbritannien', 'england'],
+    mediumWords: ['tschechien', 'ungarn', 'kroatien', 'island', 'luxemburg', 'rumänien', 'bulgarien', 'slowakei', 'slowenien', 'serbien', 'ukraine', 'schottland', 'wales', 'malta', 'zypern'],
+    rareWords: ['estland', 'lettland', 'litauen', 'albanien', 'bosnien', 'montenegro', 'nordmazedonien', 'moldau', 'liechtenstein', 'monaco', 'andorra', 'san marino', 'vatikanstadt', 'belarus', 'weißrussland', 'kosovo'],
+    krillionWords: ['färöer', 'gibraltar', 'jersey', 'guernsey', 'isle of man'],
+  },
   {
     id: 'geo-stadt-burg',
     category: 'geografie',
-    difficulty: 'leicht',
-    promptText: 'Nenne eine Stadt oder Gemeinde, die auf „-burg“ endet',
-    constraintHint: 'Deutscher/europäischer Ortsname mit Endung -burg',
+    difficulty: 'mittel',
+    promptText: 'Eine Stadt, die auf „-burg“ endet',
+    constraintHint: 'Ortsname mit Endung -burg',
     mode: 'structural',
     requireNoun: true,
     commonExamples: ['Hamburg', 'Augsburg', 'Salzburg'],
-    rareExamples: ['Quedlinburg', 'Aschaffenburg', 'Lauenburg'],
+    rareExamples: ['Quedlinburg', 'Aschaffenburg', 'Lüneburg'],
     commonWords: ['hamburg', 'augsburg', 'salzburg', 'duisburg', 'freiburg', 'würzburg', 'magdeburg', 'regensburg', 'wolfsburg', 'luxemburg'],
-    mediumWords: ['oldenburg', 'lüneburg', 'flensburg', 'brandenburg', 'marburg', 'coburg', 'offenburg', 'rothenburg', 'naumburg', 'aschaffenburg', 'quedlinburg', 'straßburg', 'petersburg', 'st. petersburg', 'edinburgh', 'johannesburg', 'göteborg'],
-    rareWords: ['neubrandenburg', 'siegburg', 'homburg', 'limburg', 'arolsburg', 'westerburg', 'wasserburg', 'launburg', 'lauenburg', 'klagenfurt', 'bad homburg', 'friedrichsburg', 'mindenburg', 'harburg', 'bitburg', 'nienburg', 'dillenburg', 'merseburg', 'eisenhüttenstadt', 'weissenburg', 'weißenburg', 'landsberg', 'burg', 'rottweil', 'schleswig', 'rastatt'],
-    krillionWords: ['eckernförde', 'dannenberg', 'waldburg', 'cronenberg', 'meersburg', 'oraniënburg', 'oranienburg', 'blankenburg', 'klosterneuburg', 'korneuburg', 'wartburg', 'marienburg', 'schwarzburg', 'torgau', 'wolfenbüttel', 'hechingen', 'sondershausen'],
+    mediumWords: ['oldenburg', 'lüneburg', 'flensburg', 'brandenburg', 'marburg', 'coburg', 'offenburg', 'rothenburg', 'naumburg', 'aschaffenburg', 'quedlinburg', 'straßburg', 'petersburg', 'edinburgh', 'johannesburg', 'göteborg'],
+    rareWords: ['neubrandenburg', 'siegburg', 'homburg', 'limburg', 'wasserburg', 'lauenburg', 'bitburg', 'nienburg', 'dillenburg', 'merseburg', 'weißenburg', 'oranienburg', 'blankenburg', 'klosterneuburg', 'wartburg', 'marienburg'],
     structuralCheck: (word) => {
-      if (!word.toLowerCase().endsWith('burg')) {
+      if (!word.toLowerCase().endsWith('burg') || word.length < 6) {
         return { ok: false, reason: `„${word}“ endet nicht auf „-burg“.` };
-      }
-      if (word.length < 6) {
-        return { ok: false, reason: 'Bitte nenne einen vollständigen Ortsnamen (mindestens 6 Buchstaben).' };
       }
       return { ok: true };
     },
   },
   {
-    id: 'geo-stadt-ende-o',
+    id: 'geo-stadt-o',
     category: 'geografie',
     difficulty: 'mittel',
-    promptText: 'Nenne eine Stadt auf der Welt, die auf „-o“ endet',
-    constraintHint: 'Ein realer Stadtname mit dem letzten Buchstaben O',
+    promptText: 'Eine Stadt, die auf „-o“ endet',
+    constraintHint: 'Stadtname mit Endbuchstabe O',
     mode: 'structural',
     requireNoun: true,
     commonExamples: ['Tokio', 'Oslo', 'Kairo'],
     rareExamples: ['Quito', 'Bilbao', 'Sapporo'],
-    commonWords: ['tokio', 'oslo', 'kairo', 'chicago', 'toronto', 'porto', 'san francisco', 'monaco', 'mexiko-stadt'],
-    mediumWords: ['kyoto', 'osaka', 'sapporo', 'palermo', 'bilbao', 'quito', 'santiago', 'montevideo', 'sacramento', 'orlando', 'toledo', 'oviedo', 'como', 'trento', 'arezzo', 'rimini', 'taranto'],
-    rareWords: ['aleppo', 'bamako', 'maputo', 'timbuktu', 'lusaka', 'windhuk', 'valparaíso', 'rosario', 'salerno', 'livorno', 'pesaro', 'treviso', 'grosseto', 'brindisi', 'vigo', 'lugo', 'murcia', 'burgos', 'faro', 'funchal', 'hiroshima', 'nagano', 'fukuoka', 'kobe'],
-    krillionWords: ['belo horizonte', 'porto alegre', 'paramaribo', 'ouagadougou', 'antananarivo', 'brazzaville', 'sao paulo', 'são paulo', 'chihuahua', 'acapulco', 'cuzco', 'cusco', 'puno', 'trujillo', 'asunción', 'manizales', 'taranto', 'gorontalo', 'manado', 'malmö', 'tromsø', 'baku', 'kagoshima', 'matsumoto', 'tottori', 'kanazawa'],
+    commonWords: ['tokio', 'oslo', 'kairo', 'chicago', 'toronto', 'porto', 'monaco'],
+    mediumWords: ['kyoto', 'osaka', 'sapporo', 'palermo', 'bilbao', 'quito', 'santiago', 'montevideo', 'sacramento', 'orlando', 'toledo', 'oviedo', 'como', 'trento', 'rimini', 'taranto'],
+    rareWords: ['aleppo', 'bamako', 'maputo', 'timbuktu', 'lusaka', 'rosario', 'salerno', 'livorno', 'pesaro', 'treviso', 'grosseto', 'brindisi', 'vigo', 'lugo', 'faro', 'funchal', 'hiroshima', 'nagano', 'fukuoka', 'kobe', 'matsumoto', 'kanazawa'],
     structuralCheck: (word) => {
-      if (!word.toLowerCase().endsWith('o')) {
+      if (!word.toLowerCase().endsWith('o') || word.length < 3) {
         return { ok: false, reason: `„${word}“ endet nicht auf „o“.` };
       }
       return { ok: true };
     },
   },
-  {
-    id: 'geo-inselstaat',
-    category: 'geografie',
-    difficulty: 'mittel',
-    promptText: 'Nenne einen Inselstaat',
-    constraintHint: 'Ein souveräner Staat, der vollständig auf Inseln liegt',
-    mode: 'semantic',
-    requireNoun: true,
-    commonExamples: ['Japan', 'Island', 'Irland', 'Kuba'],
-    rareExamples: ['Komoren', 'Palau', 'Nauru'],
-    commonWords: ['japan', 'island', 'irland', 'kuba', 'großbritannien', 'australien', 'neuseeland', 'zypern', 'malta'],
-    mediumWords: ['indonesien', 'philippinen', 'madagaskar', 'sri lanka', 'jamaika', 'bahamas', 'barbados', 'malediven', 'seychellen', 'mauritius', 'fidschi', 'samoa', 'singapur', 'taiwan', 'haiti', 'dominikanische republik', 'kap verde'],
-    rareWords: ['bahrain', 'brunei', 'osttimor', 'timor-leste', 'tonga', 'vanuatu', 'mikronesien', 'grenada', 'st. lucia', 'dominica', 'antigua', 'trinidad', 'st. vincent', 'são tomé', 'papua-neuguinea'],
-    krillionWords: ['nauru', 'tuvalu', 'palau', 'kiribati', 'marshallinseln', 'salomonen', 'komoren', 'st. kitts', 'niue', 'cookinseln'],
-  },
-  {
-    id: 'geo-fluss-europa',
-    category: 'geografie',
-    difficulty: 'leicht',
-    promptText: 'Nenne einen Fluss in Europa',
-    constraintHint: 'Name eines europäischen Flusses oder Stroms',
-    mode: 'semantic',
-    requireNoun: true,
-    commonExamples: ['Rhein', 'Elbe', 'Donau', 'Main'],
-    rareExamples: ['Weichsel', 'Ebro', 'Glomma'],
-    commonWords: ['rhein', 'elbe', 'donau', 'main', 'weser', 'oder', 'neckar', 'mosel', 'isar', 'inn', 'seine', 'themse', 'po', 'tiber'],
-    mediumWords: ['loire', 'rhone', 'rhône', 'garonne', 'ebro', 'tajo', 'duero', 'douro', 'maas', 'schelde', 'ems', 'spree', 'havel', 'saale', 'fulda', 'werra', 'ruhr', 'lippe', 'lech', 'enz', 'regen', 'weichsel', 'wolga', 'dnepr', 'dnjepr', 'moldau'],
-    rareWords: ['save', 'drau', 'mur', 'theiß', 'pruth', 'dnister', 'memel', 'düna', 'newa', 'torne', 'glomma', 'klarälven', 'shannon', 'severn', 'trent', 'arno', 'adige', 'etsch', 'guadalquivir', 'guadiana', 'minho', 'saône', 'marne', 'oise', 'somme'],
-    krillionWords: ['peene', 'warnow', 'trave', 'eider', 'aller', 'leine', 'unstrut', 'mulde', 'zschopau', 'bode', 'nahe', 'lahn', 'sieg', 'wupper', 'ill', 'aare', 'reuss', 'limmat', 'ticino', 'piave', 'tagliamento', 'vardar', 'struma', 'mariza', 'daugava', 'kura'],
-  },
 
   // ======================== ESSEN & TRINKEN ========================
+  {
+    id: 'essen-kuehlschrank',
+    category: 'essen',
+    difficulty: 'leicht',
+    promptText: 'Etwas im Kühlschrank',
+    constraintHint: 'Lebensmittel oder Getränk aus dem Kühlschrank',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Milch', 'Käse', 'Butter', 'Wurst', 'Eier'],
+    rareExamples: ['Artischocke', 'Kimchi', 'Pastinake'],
+    commonWords: ['milch', 'käse', 'butter', 'wurst', 'schinken', 'salami', 'ei', 'eier', 'joghurt', 'quark', 'sahne', 'frischkäse', 'marmelade', 'ketchup', 'senf', 'mayonnaise', 'saft', 'orangensaft', 'apfelsaft', 'wasser', 'bier', 'wein', 'cola', 'limo', 'tomate', 'gurke', 'salat', 'karotte', 'möhre', 'paprika', 'apfel'],
+    mediumWords: ['mozzarella', 'gouda', 'feta', 'parmesan', 'hefe', 'pesto', 'hummus', 'tofu', 'sojamilch', 'hafermilch', 'mandelmilch', 'eistee', 'sekt', 'prosecco', 'fleisch', 'hähnchen', 'lachs', 'speck', 'bacon', 'zitrone', 'limette', 'erdbeere', 'traube', 'weintraube', 'brokkoli', 'blumenkohl', 'zucchini', 'spinat', 'pilz', 'champignon', 'lauch', 'frühlingszwiebel', 'radieschen', 'oliven', 'gurkenglas', 'pudding', 'milchreis'],
+    rareWords: ['kimchi', 'kefir', 'buttermilch', 'schmand', 'crème fraîche', 'mascarpone', 'ricotta', 'burrata', 'halloumi', 'tempeh', 'miso', 'wasabi', 'kapern', 'sardellen', 'artischocke', 'spargel', 'kohlrabi', 'sellerie', 'aubergine', 'fenchel', 'pastinake', 'chicorée', 'rucola', 'feldsalat', 'kresse', 'ingwer'],
+    krillionWords: ['kombucha', 'sauermilch', 'labneh', 'tzatziki', 'aioli', 'harissa', 'tamarinde', 'topinambur', 'schwarzwurzel', 'mangold', 'pak choi', 'edamame', 'seitan'],
+    compoundHeads: ['milch', 'käse', 'wurst', 'saft', 'salat', 'soße', 'sauce', 'joghurt', 'butter', 'fleisch', 'fisch', 'beere', 'kohl', 'brot', 'aufstrich', 'creme'],
+  },
+  {
+    id: 'essen-fruehstueck',
+    category: 'essen',
+    difficulty: 'leicht',
+    promptText: 'Etwas auf dem Frühstückstisch',
+    constraintHint: 'Essen, Aufstrich, Getränk oder Geschirr beim Frühstück',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Brötchen', 'Brot', 'Kaffee', 'Käse', 'Marmelade'],
+    rareExamples: ['Croissant', 'Porridge', 'Grapefruit'],
+    commonWords: ['brot', 'brötchen', 'toast', 'butter', 'marmelade', 'honig', 'nutella', 'käse', 'wurst', 'schinken', 'ei', 'spiegelei', 'rührei', 'kaffee', 'tee', 'milch', 'kakao', 'orangensaft', 'saft', 'wasser', 'müsli', 'cornflakes', 'joghurt', 'tasse', 'teller', 'messer', 'löffel', 'serviette'],
+    mediumWords: ['croissant', 'laugenbrötchen', 'brezel', 'vollkornbrot', 'knäckebrot', 'pfannkuchen', 'waffel', 'haferflocken', 'porridge', 'frischkäse', 'quark', 'lachs', 'avocado', 'tomate', 'gurke', 'apfel', 'banane', 'erdbeere', 'blaubeere', 'himbeere', 'zucker', 'salz', 'pfeffer', 'espresso', 'cappuccino', 'latte', 'eierbecher', 'kaffeekanne', 'toaster', 'zuckerdose'],
+    rareWords: ['brioche', 'bagel', 'baguette', 'ciabatta', 'pancake', 'omelett', 'pochierte eier', 'schakschuka', 'birchermüsli', 'granola', 'chiasamen', 'leinsamen', 'ahornsirup', 'erdnussbutter', 'mandelmus', 'konfitüre', 'gelee', 'grapefruit', 'feige', 'kiwi', 'matcha'],
+    krillionWords: ['eggs benedict', 'franzbrötchen', 'stuten', 'hefezopf', 'schokocroissant', 'sanddornmarmelade', 'quittengelee', 'blutorangensaft', 'butterdose', 'teekanne', 'milchkanne'],
+    compoundHeads: ['brot', 'brötchen', 'kaffee', 'tee', 'saft', 'ei', 'müsli', 'marmelade', 'käse', 'wurst', 'tasse', 'kanne', 'löffel', 'messer'],
+  },
+  {
+    id: 'essen-getraenk',
+    category: 'essen',
+    difficulty: 'leicht',
+    promptText: 'Ein Getränk',
+    constraintHint: 'Kalt- oder Heißgetränk (alkoholfrei oder alkoholisch)',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Wasser', 'Kaffee', 'Cola', 'Saft', 'Bier'],
+    rareExamples: ['Kombucha', 'Matcha', 'Ayran'],
+    commonWords: ['wasser', 'mineralwasser', 'kaffee', 'tee', 'milch', 'kakao', 'saft', 'apfelsaft', 'orangensaft', 'cola', 'fanta', 'sprite', 'limonade', 'limo', 'bier', 'wein', 'rotwein', 'weißwein', 'sekt', 'schorle', 'apfelschorle'],
+    mediumWords: ['espresso', 'cappuccino', 'latte', 'eiskaffee', 'eistee', 'grüntee', 'schwarztee', 'kamillentee', 'pfefferminztee', 'smoothie', 'milkshake', 'milchshake', 'energydrink', 'sprudel', 'tonic', 'cocktail', 'prosecco', 'champagner', 'whisky', 'wodka', 'gin', 'rum', 'likör', 'glühwein', 'punsch', 'weizenbier', 'pils', 'radler'],
+    rareWords: ['matcha', 'kombucha', 'ayran', 'kefir', 'lassi', 'chai', 'mate', 'buttermilch', 'holunderschorle', 'rhabarberschorle', 'traubensaft', 'kirschsaft', 'multivitaminsaft', 'ginger ale', 'bitter lemon', 'spezi', 'malzbier', 'federweißer', 'cidre', 'cider', 'mojito', 'caipirinha', 'aperol'],
+    krillionWords: ['kava', 'horchata', 'tamarindensaft', 'sanddornsaft', 'birkensaft', 'kvass', 'kwas', 'sake', 'mead', 'met', 'absinth', 'grappa', 'ouzo', 'mezcal', 'cold brew', 'flat white'],
+    compoundHeads: ['wasser', 'saft', 'tee', 'kaffee', 'milch', 'bier', 'wein', 'schorle', 'drink', 'shake', 'likör', 'punsch'],
+  },
+  {
+    id: 'essen-suessigkeit',
+    category: 'essen',
+    difficulty: 'leicht',
+    promptText: 'Eine Süßigkeit oder ein Snack',
+    constraintHint: 'Nascherei, Gebäck oder Knabbersnack',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Schokolade', 'Gummibärchen', 'Chips', 'Keks'],
+    rareExamples: ['Macaron', 'Baklava', 'Nougat'],
+    commonWords: ['schokolade', 'gummibärchen', 'chips', 'keks', 'kekse', 'bonbon', 'lutscher', 'kaugummi', 'eis', 'eiscreme', 'kuchen', 'torte', 'muffin', 'donut', 'popcorn', 'lakritz', 'nüsse', 'erdnüsse', 'salzstangen'],
+    mediumWords: ['praline', 'marzipan', 'nougat', 'karamell', 'toffee', 'trüffel', 'brownie', 'waffel', 'crêpe', 'pfannkuchen', 'berliner', 'krapfen', 'streuselkuchen', 'käsekuchen', 'apfelstrudel', 'tiramisu', 'pudding', 'schokoriegel', 'fruchtgummi', 'marshmallows', 'flips', 'nachos', 'crackers', 'brezel', 'pistazien', 'cashews', 'studentenfutter'],
+    rareWords: ['macaron', 'baklava', 'halva', 'turrón', 'cannoli', 'churros', 'profiterole', 'éclair', 'panna cotta', 'crème brûlée', 'mousse', 'baiser', 'schaumkuss', 'lebkuchen', 'spekulatius', 'dominostein', 'zimtschnecke', 'schokokuss', 'weingummi', 'zuckerwatte', 'gebrannte mandeln'],
+    krillionWords: ['baumkuchen', 'sachertorte', 'schwarzwälder kirschtorte', 'mozartkugel', 'florentiner', 'makrone', 'kokosmakrone', 'dampfnudel', 'kaiserschmarrn', 'germknödel', 'mochi', 'dorayaki'],
+    compoundHeads: ['schokolade', 'kuchen', 'torte', 'keks', 'bonbon', 'eis', 'riegel', 'chips', 'nuss', 'nüsse', 'gummi', 'creme', 'bärchen'],
+  },
   {
     id: 'essen-schaelen',
     category: 'essen',
     difficulty: 'leicht',
-    promptText: 'Nenne ein Lebensmittel, das man vor dem Essen schält',
-    constraintHint: 'Obst, Gemüse, Nuss oder Ähnliches mit Schale',
+    promptText: 'Etwas, das man vor dem Essen schält',
+    constraintHint: 'Obst, Gemüse oder Nuss mit Schale',
     mode: 'semantic',
     requireNoun: true,
     commonExamples: ['Banane', 'Orange', 'Kartoffel', 'Apfel'],
     rareExamples: ['Topinambur', 'Schwarzwurzel', 'Litschi'],
     commonWords: ['banane', 'orange', 'apfelsine', 'mandarine', 'kartoffel', 'zwiebel', 'knoblauch', 'kiwi', 'apfel', 'birne', 'karotte', 'möhre', 'gurke', 'ei', 'nuss', 'walnuss', 'erdnuss'],
-    mediumWords: ['mango', 'ananas', 'avocado', 'granatapfel', 'grapefruit', 'pomelo', 'pampelmuse', 'litschi', 'papaya', 'melone', 'honigmelone', 'wassermelone', 'spargel', 'kohlrabi', 'sellerie', 'knollensellerie', 'rote bete', 'rübe', 'steckrübe', 'kürbis', 'butternut', 'ingwer', 'rettich', 'haselnuss', 'pistazie', 'kastanie', 'marone', 'kokosnuss', 'clementine', 'satsuma'],
-    rareWords: ['pastinake', 'petersilienwurzel', 'schwarzwurzel', 'topinambur', 'artischocke', 'kaktusfeige', 'drachenfrucht', 'pitahaya', 'rambutan', 'mangostane', 'jackfrucht', 'durian', 'maniok', 'yamswurzel', 'süßkartoffel', 'batate', 'taro', 'meerrettich', 'wasabi', 'macadamia', 'paranuss', 'pekannuss', 'mandel', 'garnele'],
-    krillionWords: ['cherimoya', 'tamarillo', 'longan', 'salak', 'schlangenfrucht', 'sapote', 'guave', 'feijoa', 'yacon', 'arracacha', 'ulluco', 'haferwurzel', 'zuckerwurzel', 'lotuswurzel', 'wassertrüffel', 'jicama', 'chayote'],
+    mediumWords: ['mango', 'ananas', 'avocado', 'granatapfel', 'grapefruit', 'pomelo', 'pampelmuse', 'litschi', 'papaya', 'melone', 'honigmelone', 'wassermelone', 'spargel', 'kohlrabi', 'sellerie', 'rübe', 'steckrübe', 'kürbis', 'ingwer', 'rettich', 'haselnuss', 'pistazie', 'kastanie', 'marone', 'kokosnuss', 'clementine'],
+    rareWords: ['pastinake', 'petersilienwurzel', 'schwarzwurzel', 'topinambur', 'artischocke', 'kaktusfeige', 'drachenfrucht', 'rambutan', 'jackfrucht', 'durian', 'maniok', 'yamswurzel', 'süßkartoffel', 'taro', 'meerrettich', 'wasabi', 'macadamia', 'paranuss', 'pekannuss', 'garnele'],
     compoundHeads: ['kartoffel', 'rübe', 'wurzel', 'frucht', 'nuss', 'melone', 'apfel', 'birne', 'zwiebel', 'orange'],
   },
-  {
-    id: 'essen-gewuerz',
-    category: 'essen',
-    difficulty: 'mittel',
-    promptText: 'Nenne ein Gewürz oder Küchenkraut',
-    constraintHint: 'Getrocknetes Gewürz, Samen oder frisches Kraut',
-    mode: 'semantic',
-    requireNoun: true,
-    commonExamples: ['Pfeffer', 'Salz', 'Paprika', 'Zimt'],
-    rareExamples: ['Asant', 'Bockshornklee', 'Sumach'],
-    commonWords: ['pfeffer', 'salz', 'zimt', 'paprika', 'curry', 'oregano', 'basilikum', 'petersilie', 'schnittlauch', 'knoblauch', 'vanille', 'muskat', 'nelke', 'kümmel'],
-    mediumWords: ['kurkuma', 'kardamom', 'koriander', 'kreuzkümmel', 'cumin', 'ingwer', 'safran', 'rosmarin', 'thymian', 'salbei', 'majoran', 'dill', 'estragon', 'lorbeer', 'lorbeerblatt', 'chili', 'cayennepfeffer', 'piment', 'anis', 'sternanis', 'fenchel', 'senfkorn', 'wacholder', 'liebstöckel', 'kerbel', 'borretsch', 'minze', 'pfefferminze', 'zitral', 'zitronengras'],
-    rareWords: ['bockshornklee', 'sumach', 'galgant', 'tonkabohne', 'macis', 'muskatblüte', 'schwarzkümmel', 'szechuanpfeffer', 'langer pfeffer', 'kubebenpfeffer', 'paradieskorn', 'lavendel', 'ysop', 'bohnenkraut', 'waldmeister', 'kapern', 'saflor', 'annatto', 'achiote', 'ras el hanout', 'garam masala', 'berbere'],
-    krillionWords: ['asant', 'teufelsdreck', 'mahlab', 'ajowan', 'königskümmel', 'sansho', 'shiso', 'epazote', 'kaffernlimettenblatt', 'pandan', 'tamarinde', 'mangopulver', 'amchoor', 'kalonji', 'nigella', 'zitronenverbene'],
-    compoundHeads: ['pfeffer', 'salz', 'kraut', 'kümmel', 'minze', 'samen', 'pulver'],
-  },
-  {
-    id: 'essen-kaese',
-    category: 'essen',
-    difficulty: 'mittel',
-    promptText: 'Nenne eine Käsesorte',
-    constraintHint: 'Bekannte oder regionale Käsesorte',
-    mode: 'semantic',
-    requireNoun: true,
-    commonExamples: ['Gouda', 'Emmentaler', 'Mozzarella', 'Cheddar'],
-    rareExamples: ['Appenzeller', 'Manchego', 'Mimolette'],
-    commonWords: ['gouda', 'emmentaler', 'mozzarella', 'cheddar', 'parmesan', 'feta', 'camembert', 'brie', 'edamer', 'frischkäse', 'quark'],
-    mediumWords: ['gorgonzola', 'roquefort', 'ricotta', 'mascarpone', 'bergkäse', 'allgäuer bergkäse', 'tilsiter', 'butterkäse', 'limburger', 'romadur', 'handkäse', 'harzer', 'ziegenkäse', 'schafskäse', 'pecorino', 'provolone', 'gruyère', 'greyerzer', 'raclette', 'appenzeller', 'manchego', 'halloumi', 'burrata', 'paneer'],
-    rareWords: ['comté', 'morbier', 'munster', 'münsterkäse', 'reblochon', 'beaufort', 'roquefort', 'stilton', 'wendsleydale', 'wensleydale', 'mimolette', 'caciocavallo', 'scamorza', 'taleggio', 'fontina', 'asiago', 'grano padano', 'grana padano', 'tête de moine', 'sbrinz', 'vacherin', 'jarlsberg', 'havarti', 'danablu', 'cabrales'],
-    krillionWords: ['casu marzu', 'époisses', 'maroilles', 'ossau-iraty', 'valençay', 'chaource', 'langres', 'saint-nectaire', 'tomme de savoie', 'salers', 'cantal', 'fourme d’ambert', 'castelmagno', 'puzzone', 'mahón', 'idiazábal', 'roncal', 'torta del casar', 'serra da estrela', 'kashkaval', 'graviera', 'kasseri', 'brunost', 'geitost', 'västerbotten'],
-    compoundHeads: ['käse', 'taler', 'zarella'],
-  },
 
-  // ======================== ALLTAG & HAUSHALT ========================
+  // ======================== ALLTAG & ZUHAUSE ========================
   {
-    id: 'alltag-ohne-lenkrad',
-    category: 'alltag',
-    difficulty: 'mittel',
-    promptText: 'Nenne ein Fahrzeug oder Fortbewegungsmittel ohne Lenkrad',
-    constraintHint: 'Alles, womit man fährt/fliegt/gleitet – aber ohne klassisches rundes Lenkrad',
-    mode: 'semantic',
-    requireNoun: true,
-    commonExamples: ['Fahrrad', 'Zug', 'Boot', 'Motorrad'],
-    rareExamples: ['Rikscha', 'Magnetschwebebahn', 'Sänfte'],
-    commonWords: ['fahrrad', 'rad', 'motorrad', 'roller', 'tretroller', 'scooter', 'e-scooter', 'zug', 'bahn', 'straßenbahn', 'u-bahn', 's-bahn', 'boot', 'ruderboot', 'kanu', 'kajak', 'schlitten', 'skateboard', 'flugzeug'],
-    mediumWords: ['einrad', 'dreirad', 'hochrad', 'tandem', 'longboard', 'inlineskates', 'rollschuhe', 'schlittschuhe', 'ski', 'snowboard', 'bob', 'rodel', 'schubkarre', 'bollerwagen', 'seilbahn', 'gondel', 'schwebebahn', 'zahnradbahn', 'lokomotive', 'dampflok', 'segelboot', 'katamaran', 'floß', 'tretboot', 'hubschrauber', 'helikopter', 'heißluftballon', 'segelflugzeug', 'gleitschirm', 'rakete'],
-    rareWords: ['rikscha', 'pferdekutsche', 'kutsche', 'sulky', 'draisine', 'handhebeldraisine', 'segway', 'hoverboard', 'monowheel', 'paddleboard', 'stehpaddelbrett', 'surfbrett', 'windsurfbrett', 'kitesurfbrett', 'luftkissenboot', 'u-boot', 'zeppelin', 'luftschiff', 'raumschiff', 'raumfähre', 'schiffsschaukel'],
-    krillionWords: ['magnetschwebebahn', 'transrapid', 'sänfte', 'tragestuhl', 'schneeschuh', 'hundeschlitten', 'rennrodel', 'skeleton', 'bobsleigh', 'strandsegler', 'eissegler', 'kettcar', 'pedalo', 'gyrocopter', 'tragschrauber', 'badewanne'],
-    compoundHeads: ['boot', 'bahn', 'zug', 'rad', 'schiff', 'schlitten', 'roller', 'brett', 'board', 'flugzeug', 'balloon', 'ballon', 'karre', 'kutsche'],
-  },
-  {
-    id: 'alltag-glas',
+    id: 'alltag-bad',
     category: 'alltag',
     difficulty: 'leicht',
-    promptText: 'Nenne einen Gegenstand, der typischerweise aus Glas besteht',
-    constraintHint: 'Haushaltsgegenstand, Bauteil oder Instrument aus Glas',
+    promptText: 'Etwas im Badezimmer',
+    constraintHint: 'Gegenstand, Möbel oder Pflegeprodukt im Bad',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Fenster', 'Flasche', 'Spiegel', 'Trinkglas'],
-    rareExamples: ['Sanduhr', 'Reagenzglas', 'Katzenauge'],
-    commonWords: ['fenster', 'flasche', 'glas', 'trinkglas', 'weinglas', 'bierglas', 'spiegel', 'brille', 'glühbirne', 'vase', 'aquarium', 'lupe', 'bildschirm'],
-    mediumWords: ['fensterscheibe', 'windschutzscheibe', 'autoscheibe', 'karaffe', 'dekanter', 'marmeladenglas', 'einmachglas', 'schraubglas', 'reagenzglas', 'erlenmeyerkolben', 'petrischale', 'sanduhr', 'prisma', 'linse', 'brillenglas', 'kameraobjektiv', 'fernglas', 'teleskop', 'mikroskop', 'terrarium', 'christbaumkugel', 'kronleuchter', 'schirm', 'vitrine', 'tischplatte'],
-    rareWords: ['katzenauge', 'murmel', 'glasmurmel', 'glaspipette', 'pipette', 'bürette', 'destillierkolben', 'exzenter', 'fieberthermometer', 'thermometer', 'barometer', 'schneekugel', 'briefbeschwerer', 'monokel', 'okular', 'sandstrahlglas', 'bleiglas', 'milchglas', 'kirchenfenster', 'gewächshaus', 'ampulle', 'phiole'],
-    krillionWords: ['glasfaserkabel', 'lichtwellenleiter', 'dichroit', 'stundenglas', 'klangschale', 'glasharmonika', 'klepsydra', 'brennglas', 'kondensor', 'kühlrohr', 'retorte', 'petri-schale', 'uhrglas', 'deckglas', 'objektträger', 'lavalampe', 'crookes-radiometer', 'lichtsmühle'],
-    compoundHeads: ['glas', 'flasche', 'spiegel', 'scheibe', 'linse', 'kugel', 'vase', 'uhr', 'rohr'],
+    commonExamples: ['Zahnbürste', 'Handtuch', 'Seife', 'Spiegel'],
+    rareExamples: ['Bimsstein', 'Zahnseide', 'Badematte'],
+    commonWords: ['zahnbürste', 'zahnpasta', 'seife', 'shampoo', 'duschgel', 'handtuch', 'badetuch', 'spiegel', 'waschbecken', 'dusche', 'badewanne', 'toilette', 'klo', 'klopapier', 'toilettenpapier', 'klobürste', 'föhn', 'haartrockner', 'kamm', 'bürste', 'rasierer', 'creme', 'deo', 'parfüm', 'waage'],
+    mediumWords: ['waschlappen', 'bademantel', 'badematte', 'duschvorhang', 'duschkopf', 'wasserhahn', 'abfluss', 'stöpsel', 'zahnseide', 'mundspülung', 'elektrische zahnbürste', 'nagelschere', 'nagelfeile', 'pinzette', 'wattestäbchen', 'wattepad', 'rasierschaum', 'aftershave', 'bodylotion', 'gesichtscreme', 'lippenbalsam', 'haarspray', 'haargel', 'lockenstab', 'glätteisen', 'wäschekorb', 'mülleimer'],
+    rareWords: ['bimsstein', 'luffaschwamm', 'badeschwamm', 'badesalz', 'badebombe', 'schaumbad', 'peeling', 'toner', 'serum', 'sonnencreme', 'augenbrauenstift', 'wimperntusche', 'nagellack', 'nagellackentferner', 'nagelknipser', 'bidet', 'handtuchhalter', 'seifenspender', 'zahnputzbecher', 'personenwaage'],
+    krillionWords: ['nasendusche', 'munddusche', 'epilierer', 'rasierpinsel', 'rasierhobel', 'alaunstein', 'fußfeile', 'hornhauthobel', 'wärmflasche', 'duschhocker'],
+    compoundHeads: ['bürste', 'tuch', 'seife', 'gel', 'creme', 'spiegel', 'wanne', 'dusche', 'papier', 'schaum', 'spray', 'schere', 'matte', 'becher'],
   },
   {
-    id: 'alltag-tasche',
+    id: 'alltag-kueche',
     category: 'alltag',
     difficulty: 'leicht',
-    promptText: 'Nenne etwas, das man oft in einer Jacken- oder Hosentasche trägt',
-    constraintHint: 'Kleiner Alltagsgegenstand für unterwegs',
+    promptText: 'Etwas in der Küche',
+    constraintHint: 'Gerät, Geschirr, Besteck oder Möbel in der Küche',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Handy', 'Schlüssel', 'Geldbeutel', 'Taschentuch'],
-    rareExamples: ['Labello', 'Zahnstocher', 'Einkaufschip'],
-    commonWords: ['handy', 'smartphone', 'schlüssel', 'portemonnaie', 'geldbeutel', 'geldbörse', 'taschentuch', 'kugelschreiber', 'feuerzeug', 'münze', 'geld'],
-    mediumWords: ['schlüsselbund', 'kopfhörer', 'ohrhörer', 'lippenbalsam', 'lippenstift', 'kaugummi', 'bonbon', 'pfefferminz', 'ausweis', 'personalausweis', 'führerschein', 'kreditkarte', 'ec-karte', 'fahrkarte', 'ticket', 'quittung', 'kassenbon', 'notizzettel', 'bleistift', 'taschenmesser', 'uhr', 'taschenuhr', 'brille', 'sonnenbrille', 'powerbank'],
-    rareWords: ['einkaufschip', 'einkaufswagenchip', 'zahnstocher', 'nagelknipser', 'pinzette', 'desinfektionsgel', 'handcreme', 'streichhölzer', 'kompass', 'flaschenöffner', 'usb-stick', 'speicherkarte', 'plektrum', 'würfel', 'glücksbringer', 'murmel', 'haargummi', 'haarklammer', 'sicherheitsnadel'],
-    krillionWords: ['dietrich', 'taschenlampe', 'stirnlampe', 'lupe', 'fadenzähler', 'schrittzähler', 'hörgerät', 'inhalator', 'astmaspray', 'asthmaspray', 'schlüsselanhänger', 'karabinerhaken', 'maulschlüssel', 'visitenkarte', 'stempelkarte', 'briefmarke'],
-    compoundHeads: ['schlüssel', 'karte', 'tuch', 'messer', 'stift', 'zettel', 'lampe', 'chip', 'hörer', 'stick'],
+    commonExamples: ['Messer', 'Gabel', 'Topf', 'Pfanne', 'Herd'],
+    rareExamples: ['Nudelholz', 'Knoblauchpresse', 'Pürierstab'],
+    commonWords: ['messer', 'gabel', 'löffel', 'teller', 'tasse', 'glas', 'topf', 'pfanne', 'herd', 'ofen', 'backofen', 'kühlschrank', 'spüle', 'spülmaschine', 'mikrowelle', 'toaster', 'wasserkocher', 'kaffeemaschine', 'schneidebrett', 'schüssel', 'sieb', 'tisch', 'stuhl'],
+    mediumWords: ['kochtopf', 'bratpfanne', 'wok', 'auflaufform', 'backblech', 'backpapier', 'alufolie', 'frischhaltefolie', 'küchenrolle', 'geschirrtuch', 'spülschwamm', 'spülmittel', 'korkenzieher', 'flaschenöffner', 'dosenöffner', 'schäler', 'sparsam', 'sparschäler', 'reibe', 'käsereibe', 'schneebesen', 'kochlöffel', 'pfannenwender', 'schöpfkelle', 'suppenkelle', 'nudelholz', 'teigrolle', 'messbecher', 'küchenwaage', 'mixer', 'pürierstab', 'handrührgerät', 'dunstabzugshaube', 'gefrierschrank'],
+    rareWords: ['knoblauchpresse', 'zitronenpresse', 'salatschleuder', 'teigschaber', 'fleischklopfer', 'kartoffelstampfer', 'eierschneider', 'pizzaroller', 'pizzaschneider', 'espressokocher', 'siebträger', 'milchaufschäumer', 'reiskocher', 'heißluftfritteuse', 'kontaktgrill', 'waffeleisen', 'sandwichmaker', 'mörser', 'stößel', 'thermometer'],
+    krillionWords: ['spätzlepresse', 'passiermühle', 'flotte lotte', 'kugelausstecher', 'tortenheber', 'gebäckzange', 'tranchiermesser', 'brotkasten', 'gewürzregal', 'untersetzer'],
+    compoundHeads: ['messer', 'löffel', 'gabel', 'topf', 'pfanne', 'maschine', 'kocher', 'brett', 'schüssel', 'tuch', 'waage', 'presse', 'schneider', 'reibe', 'sieb', 'becher'],
+  },
+  {
+    id: 'alltag-strom',
+    category: 'alltag',
+    difficulty: 'leicht',
+    promptText: 'Etwas, das Strom oder einen Akku braucht',
+    constraintHint: 'Elektrisches Gerät im Alltag',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Handy', 'Fernseher', 'Laptop', 'Lampe'],
+    rareExamples: ['Beamer', 'Saugroboter', 'Drohne'],
+    commonWords: ['handy', 'smartphone', 'laptop', 'computer', 'pc', 'fernseher', 'tv', 'tablet', 'lampe', 'kühlschrank', 'waschmaschine', 'spülmaschine', 'staubsauger', 'toaster', 'kaffeemaschine', 'mikrowelle', 'föhn', 'konsole', 'playstation', 'xbox', 'radio', 'wecker', 'uhr'],
+    mediumWords: ['monitor', 'bildschirm', 'drucker', 'scanner', 'router', 'wlan-router', 'tastatur', 'maus', 'kopfhörer', 'lautsprecher', 'box', 'soundbar', 'beamer', 'kamera', 'ladegerät', 'powerbank', 'smartwatch', 'e-bike', 'e-scooter', 'bohrmaschine', 'akkuschrauber', 'bügeleisen', 'ventilator', 'klimaanlage', 'heizung', 'trockner', 'wäschetrockner', 'wasserkocher', 'mixer', 'pürierstab', 'herd', 'backofen'],
+    rareWords: ['saugroboter', 'mähroboter', 'drohne', 'vr-brille', 'e-reader', 'kindle', 'rasierer', 'epilierer', 'zahnbürste', 'luftbefeuchter', 'luftreiniger', 'heißluftfritteuse', 'reiskocher', 'waffeleisen', 'nähmaschine', 'lötkolben', 'taschenlampe', 'stirnlampe', 'dashcam', 'navigationsgerät', 'türglocke', 'klingel'],
+    krillionWords: ['grafikkarte', 'server', 'nas', 'oszilloskop', 'multimeter', '3d-drucker', 'induktionskochfeld', 'durchlauferhitzer', 'wärmepumpe', 'wallbox', 'defibrillator'],
+    compoundHeads: ['maschine', 'gerät', 'sauger', 'kocher', 'lampe', 'uhr', 'telefon', 'handy', 'roboter', 'drucker', 'schrauber', 'hörer', 'spieler'],
+  },
+  {
+    id: 'alltag-kleidung',
+    category: 'alltag',
+    difficulty: 'leicht',
+    promptText: 'Ein Kleidungsstück',
+    constraintHint: 'Was man am Körper trägt (inkl. Schuhe/Accessoires)',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Hose', 'T-Shirt', 'Pullover', 'Jacke', 'Schuh'],
+    rareExamples: ['Anorak', 'Korsett', 'Latzhose'],
+    commonWords: ['hose', 'jeans', 't-shirt', 'shirt', 'hemd', 'bluse', 'pullover', 'pulli', 'hoodie', 'jacke', 'mantel', 'kleid', 'rock', 'socke', 'socken', 'strumpf', 'schuh', 'schuhe', 'sneaker', 'stiefel', 'mütze', 'hut', 'kappe', 'schal', 'handschuh', 'unterhose', 'unterhemd', 'schlafanzug', 'pyjama'],
+    mediumWords: ['strickjacke', 'cardigan', 'weste', 'sakko', 'anzug', 'blazer', 'kostüm', 'badehose', 'badeanzug', 'bikini', 'regenjacke', 'winterjacke', 'daunenjacke', 'trenchcoat', 'parka', 'jogginghose', 'leggings', 'shorts', 'kurze hose', 'sweatshirt', 'poloshirt', 'rollkragenpullover', 'strumpfhose', 'sandalen', 'flip-flops', 'hausschuhe', 'wanderschuhe', 'krawatte', 'fliege', 'gürtel', 'cap', 'basecap', 'stirnband'],
+    rareWords: ['anorak', 'blouson', 'overall', 'jumpsuit', 'latzhose', 'lederhose', 'dirndl', 'kimono', 'poncho', 'cape', 'bolero', 'tunik', 'tunika', 'korsett', 'mieder', 'smoking', 'frack', 'bademantel', 'nachthemd', 'stulpen', 'gamachen', 'gamaschen', 'mokassins', 'espadrilles', 'clog', 'clogs', 'ballettröckchen'],
+    krillionWords: ['knickerbocker', 'bundfaltenhose', 'schlaghose', 'lodenmantel', 'dufflecoat', 'stola', 'schärpe', 'manschettenknopf', 'hosenträger', 'schlafmütze', 'baskenmütze'],
+    compoundHeads: ['hose', 'jacke', 'mantel', 'hemd', 'shirt', 'pullover', 'kleid', 'rock', 'schuh', 'schuhe', 'stiefel', 'mütze', 'socken', 'anzug'],
+  },
+  {
+    id: 'alltag-urlaub',
+    category: 'alltag',
+    difficulty: 'leicht',
+    promptText: 'Etwas, das man in den Urlaub einpackt',
+    constraintHint: 'Reisegepäck, Kleidung oder Dokument',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Badehose', 'Sonnencreme', 'Sonnenbrille', 'Handtuch'],
+    rareExamples: ['Reisepass', 'Nackenkissen', 'Mückenspray'],
+    commonWords: ['koffer', 'rucksack', 'tasche', 'badehose', 'badeanzug', 'bikini', 'handtuch', 'strandtuch', 'sonnenbrille', 'sonnencreme', 'zahnbürste', 'zahnpasta', 'shampoo', 'kleidung', 'hose', 't-shirt', 'schuhe', 'flip-flops', 'sandalen', 'handy', 'ladekabel', 'ladegerät', 'reisepass', 'ausweis', 'geld', 'kreditkarte', 'kamera', 'buch'],
+    mediumWords: ['powerbank', 'adapter', 'reiseadapter', 'kopfhörer', 'nackenkissen', 'schlafmaske', 'ohropax', 'ohrstöpsel', 'mückenspray', 'insektenspray', 'pflaster', 'reiseapotheke', 'sonnenhut', 'kappe', 'cap', 'taucherbrille', 'schnorchel', 'schwimmflossen', 'luftmatratze', 'strandmatte', 'schirm', 'regenschirm', 'regenjacke', 'wanderschuhe', 'trinkflasche', 'reiseführer', 'kartenspiel', 'uno'],
+    rareWords: ['kulturbeutel', 'waschtasche', 'brustbeutel', 'bauchtasche', 'impfpass', 'führerschein', 'flugticket', 'bordkarte', 'kofferwaage', 'kofferschloss', 'schlafsack', 'isomatte', 'taschenmesser', 'taschenlampe', 'stirnlampe', 'fernglas', 'reisebügeleisen', 'trockentuch'],
+    compoundHeads: ['pass', 'karte', 'brille', 'creme', 'tuch', 'tasche', 'koffer', 'kabel', 'spray', 'schuhe', 'jacke', 'hut', 'buch'],
+  },
+  {
+    id: 'alltag-rot',
+    category: 'alltag',
+    difficulty: 'leicht',
+    promptText: 'Etwas, das typischerweise rot ist',
+    constraintHint: 'Frucht, Gegenstand, Tier oder Symbol in Rot',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Erdbeere', 'Tomate', 'Feuerwehr', 'Herz', 'Rose'],
+    rareExamples: ['Rubin', 'Marienkäfer', 'Paprika'],
+    commonWords: ['erdbeere', 'tomate', 'kirsche', 'himbeere', 'apfel', 'paprika', 'chili', 'rose', 'mohn', 'blut', 'herz', 'feuerwehr', 'feuerwehrauto', 'ampel', 'stoppschild', 'marienkäfer', 'weihnachtsmann', 'lippenstift', 'rotwein', 'ketchup'],
+    mediumWords: ['granatapfel', 'wassermelone', 'johannisbeere', 'preiselbeere', 'cranberry', 'radieschen', 'rote bete', 'tulpe', 'nelke', 'klatschmohn', 'fuchs', 'rotkehlchen', 'lachs', 'hummer', 'krebs', 'ziegelstein', 'backstein', 'telefonzelle', 'briefkasten', 'feuerlöscher', 'alarmknopf', 'notausgang', 'rubin', 'lava', 'glut', 'rote karte'],
+    rareWords: ['fliegenpilz', 'kardinal', 'scharlach', 'zinnober', 'koralle', 'kermes', 'papayafrucht', 'hagebutte', 'sanddorn', 'blutorange', 'hibiskus', 'amaryllis', 'roter riese', 'mars', 'garnet', 'granat', 'karneol'],
+    compoundHeads: ['beere', 'apfel', 'wein', 'pilz', 'schild', 'auto', 'karte', 'rose', 'stein'],
+  },
+  {
+    id: 'alltag-heiss',
+    category: 'alltag',
+    difficulty: 'mittel',
+    promptText: 'Etwas, das sehr heiß ist',
+    constraintHint: 'Naturphänomen, Gerät, Getränk oder Essen',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Feuer', 'Sonne', 'Lava', 'Ofen', 'Tee'],
+    rareExamples: ['Geysir', 'Schweißbrenner', 'Magma'],
+    commonWords: ['feuer', 'flamme', 'sonne', 'lava', 'magma', 'vulkan', 'ofen', 'backofen', 'herd', 'herdplatte', 'bügeleisen', 'toaster', 'heizung', 'kamin', 'lagerfeuer', 'kerze', 'kaffee', 'tee', 'suppe', 'glut', 'dampf', 'sauna'],
+    mediumWords: ['blitz', 'sternschnuppe', 'stern', 'geysir', 'heiße quelle', 'schmiede', 'hochofen', 'bunsenbrenner', 'lötkolben', 'schweißbrenner', 'glätteisen', 'lockenstab', 'auspuff', 'motor', 'grill', 'holzkohle', 'fritteuse', 'bratpfanne', 'wasserkocher', 'kochtopf', 'chili', 'peperoni', 'pfeffer', 'wüste', 'sahara'],
+    rareWords: ['plasma', 'kernfusion', 'supernova', 'schmelztiegel', 'brennofen', 'krematorium', 'thermometer', 'fumarole', 'solarkocher', 'heißluftballon', 'glühbirne', 'glühdraht', 'halogenlampe', 'reaktor', 'katalysator'],
+    compoundHeads: ['feuer', 'ofen', 'brenner', 'platte', 'quelle', 'lampe', 'glut', 'flamme', 'eisen'],
   },
 
-  // ======================== BERUFE, WERKZEUG & TECHNIK ========================
+  // ======================== SCHULE, BERUFE, KULTUR, SPORT ========================
+  {
+    id: 'alltag-schulfach',
+    category: 'wissenschaft',
+    difficulty: 'leicht',
+    promptText: 'Ein Schulfach',
+    constraintHint: 'Unterrichtsfach aus der Schule',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Mathe', 'Deutsch', 'Englisch', 'Sport', 'Musik'],
+    rareExamples: ['Astronomie', 'Pädagogik', 'Altgriechisch'],
+    commonWords: ['mathe', 'mathematik', 'deutsch', 'englisch', 'französisch', 'spanisch', 'latein', 'sport', 'musik', 'kunst', 'biologie', 'bio', 'physik', 'chemie', 'geschichte', 'erdkunde', 'geografie', 'geographie', 'religion', 'ethik', 'informatik', 'politik'],
+    mediumWords: ['sozialkunde', 'gemeinschaftskunde', 'wirtschaft', 'recht', 'philosophie', 'psychologie', 'pädagogik', 'technik', 'werken', 'textiles werken', 'hauswirtschaft', 'ernährungslehre', 'italienisch', 'russisch', 'altgriechisch', 'darstellendes spiel', 'theater', 'astronomie', 'sachkunde', 'sachunterricht', 'heimatkunde'],
+    rareWords: ['ökologie', 'archäologie', 'rhetorik', 'medienkunde', 'jazz', 'chor', 'orchester', 'stenografie', 'maschinenschreiben', 'kochen', 'schwimmen', 'lebenskunde', 'werte und normen', 'naturwissenschaften'],
+  },
+  {
+    id: 'berufe-allgemein',
+    category: 'berufe',
+    difficulty: 'leicht',
+    promptText: 'Ein Beruf',
+    constraintHint: 'Berufsbezeichnung (m/w/d)',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Arzt', 'Lehrer', 'Koch', 'Polizist', 'Bäcker'],
+    rareExamples: ['Steinmetz', 'Goldschmied', 'Sommelier'],
+    commonWords: ['arzt', 'ärztin', 'lehrer', 'lehrerin', 'koch', 'köchin', 'polizist', 'polizistin', 'feuerwehrmann', 'bäcker', 'metzger', 'fleischer', 'maler', 'tischler', 'schreiner', 'elektriker', 'mechaniker', 'friseur', 'friseurin', 'pilot', 'soldat', 'krankenpfleger', 'krankenschwester', 'anwalt', 'richter', 'programmierer', 'entwickler', 'architekt', 'bauarbeiter', 'verkäufer'],
+    mediumWords: ['zahnarzt', 'tierarzt', 'chirurg', 'apotheker', 'ingeniuer', 'ingenieur', 'designer', 'grafiker', 'fotograf', 'journalist', 'autor', 'schriftsteller', 'musiker', 'schauspieler', 'regisseur', 'sänger', 'tänzer', 'gärtner', 'florist', 'landwirt', 'bauer', 'förster', 'jäger', 'fischer', 'kapitän', 'matrose', 'schaffner', 'lokführer', 'busfahrer', 'taxifahrer', 'postbote', 'briefträger', 'klempner', 'dachdecker', 'maurer', 'schlosser', 'schweißer', 'zimmermann', 'steuerberater', 'buchhalter', 'bankkaufmann', 'makler', 'erzieher', 'erzieherin'],
+    rareWords: ['steinmetz', 'goldschmied', 'uhrmacher', 'optiker', 'hörakustiker', 'orthopäde', 'physiotherapeut', 'ergotherapeut', 'logopäde', 'psychologe', 'therapeut', 'notar', 'gerichtsvollzieher', 'zöllner', 'lotse', 'fluglotse', 'dolmetscher', 'übersetzer', 'bibliothekar', 'archivar', 'kurator', 'restaurator', 'buchbinder', 'glasbläser', 'töpfer', 'schmied', 'kürschner', 'schneider', 'modedesigner', 'sommelier', 'barista', 'konditor', 'chocolatier'],
+    krillionWords: ['geigenbauer', 'orgelbauer', 'schornsteinfeger', 'brunnenbauer', 'gerüstbauer', 'glaser', 'stuckateur', 'kältetechniker', 'mechatroniker', 'biochemiker', 'astrophysiker', 'kriminologe', 'paläontologe', 'kartograf'],
+    compoundHeads: ['arzt', 'ärztin', 'lehrer', 'lehrerin', 'bauer', 'macher', 'meister', 'techniker', 'pfleger', 'fahrer', 'berater', 'manager', 'designer', 'ingenieur', 'arbeiter', 'kaufmann', 'frau', 'mann'],
+  },
   {
     id: 'berufe-werkzeug',
     category: 'berufe',
     difficulty: 'leicht',
-    promptText: 'Nenne ein Handwerkszeug oder Werkzeug',
-    constraintHint: 'Werkzeug aus Werkstatt, Baustelle oder Haushalt',
+    promptText: 'Ein Werkzeug',
+    constraintHint: 'Handwerkszeug oder Elektrowerkzeug',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Hammer', 'Zange', 'Säge', 'Schraubendreher'],
+    commonExamples: ['Hammer', 'Zange', 'Säge', 'Bohrer'],
     rareExamples: ['Stechbeitel', 'Ratsche', 'Fuchsschwanz'],
     commonWords: ['hammer', 'zange', 'säge', 'schraubendreher', 'schraubenzieher', 'bohrer', 'bohrmaschine', 'schere', 'axt', 'beil', 'schaufel', 'spaten', 'pinsel'],
-    mediumWords: ['schraubenschlüssel', 'maulschlüssel', 'ringschlüssel', 'inbusschlüssel', 'rohrzange', 'wasserpumpenzange', 'kombizange', 'seitenschneider', 'kneifzange', 'wasserwaage', 'zollstock', 'gliedermaßstab', 'maßband', 'hobel', 'meißel', 'feile', 'raspel', 'schleifpapier', 'stichsäge', 'kreissäge', 'kettensäge', 'akkuschrauber', 'winkelschleifer', 'flex', 'lötkolben', 'spachtel', 'kelle', 'maurerkelle', 'schraubstock', 'schraubzwinge'],
-    rareWords: ['stechbeitel', 'stemmeisen', 'fuchsschwanz', 'laubsäge', 'bügelsäge', 'gehrungssäge', 'ratsche', 'knarre', 'drehmomentschlüssel', 'engländer', 'rollgabelschlüssel', 'abbruchhammer', 'bohrhammer', 'schwingschleifer', 'exzenterschleifer', 'oberfräse', 'tacker', 'nietenzange', 'crimpzange', 'abisolierzange', 'senklot', 'richtscheit', 'reißnadel', 'körner', 'durchschlag', 'nusskasten', 'brecheisen', 'kuhfuß'],
-    krillionWords: ['schmiege', 'streichmaß', 'gehrungslade', 'ziehklinge', 'schweifsäge', 'kluppe', 'gewindeschneider', 'fliesenlegerkelle', 'falzbein', 'ahle', 'schusterahle', 'stichel', 'drechselmesser', 'hohlbeitel', 'spanner', 'zirkel', 'tasterzirkel', 'schieblehre', 'messschieber', 'mikrometerschraube', 'dengleisen', 'dengelhammer'],
-    compoundHeads: ['hammer', 'zange', 'säge', 'schlüssel', 'schrauber', 'schneider', 'hobel', 'feile', 'bohrer', 'maschine', 'schleifer', 'meißel', 'beitel', 'messer'],
+    mediumWords: ['schraubenschlüssel', 'maulschlüssel', 'ringschlüssel', 'inbusschlüssel', 'rohrzange', 'kombizange', 'seitenschneider', 'kneifzange', 'wasserwaage', 'zollstock', 'maßband', 'hobel', 'meißel', 'feile', 'raspel', 'schleifpapier', 'stichsäge', 'kreissäge', 'kettensäge', 'akkuschrauber', 'flex', 'lötkolben', 'spachtel', 'kelle', 'schraubstock', 'schraubzwinge'],
+    rareWords: ['stechbeitel', 'stemmeisen', 'fuchsschwanz', 'laubsäge', 'bügelsäge', 'ratsche', 'knarre', 'drehmomentschlüssel', 'bohrhammer', 'exzenterschleifer', 'oberfräse', 'tacker', 'nietenzange', 'abisolierzange', 'brecheisen', 'kuhfuß'],
+    compoundHeads: ['hammer', 'zange', 'säge', 'schlüssel', 'schrauber', 'schneider', 'hobel', 'feile', 'bohrer', 'maschine', 'schleifer', 'meißel'],
   },
   {
-    id: 'berufe-uniform',
-    category: 'berufe',
-    difficulty: 'leicht',
-    promptText: 'Nenne einen Beruf, bei dem man typischerweise eine Uniform oder Dienstkleidung trägt',
-    constraintHint: 'Berufsbezeichnung (männlich, weiblich oder neutral)',
-    mode: 'semantic',
-    requireNoun: true,
-    commonExamples: ['Polizist', 'Feuerwehrmann', 'Arzt', 'Pilot'],
-    rareExamples: ['Schaffner', 'Lotse', 'Kapitän'],
-    commonWords: ['polizist', 'polizistin', 'feuerwehrmann', 'feuerwehrfrau', 'arzt', 'ärztin', 'krankenschwester', 'krankenpfleger', 'pilot', 'pilotin', 'soldat', 'soldatin', 'koch', 'köchin', 'briefträger', 'postbote'],
-    mediumWords: ['sanitäter', 'notarzt', 'notärztin', 'flugbegleiter', 'flugbegleiterin', 'stewardess', 'schaffner', 'zugbegleiter', 'lokführer', 'busfahrer', 'kapitän', 'matrose', 'seemann', 'zollbeamter', 'zöllner', 'richter', 'richterin', 'staatsanwalt', 'pfarrer', 'priester', 'nonne', 'mönch', 'schornsteinfeger', 'bäcker', 'metzger', 'fleischer', 'kellner', 'kellnerin', 'türsteher', 'sicherheitsdienst', 'wachmann'],
-    rareWords: ['lotse', 'seelotse', 'hafenlotse', 'bergretter', 'bergwacht', 'wasserwacht', 'rettungsschwimmer', 'bademeister', 'chirurg', 'chirurgin', 'apotheker', 'labortechniker', 'fluglotse', 'parkranger', 'förster', 'jäger', 'hausmeister', 'pförtner', 'concierge', 'page', 'kardinal', 'bischof', 'schiedsrichter'],
-    krillionWords: ['feuerwerker', 'kampfmittelräumer', 'taucher', 'berufstaucher', 'grubenwehr', 'deichgraf', 'nachtwächter', 'herold', 'schweizergardist', 'leibwächter', 'personenschützer', 'kommissar', 'kriminalkommissar', 'justizvollzugsbeamter', 'schleusenwärter', 'brückenwärter'],
-    compoundHeads: ['polizist', 'arzt', 'ärztin', 'pfleger', 'pflegerin', 'pilot', 'soldat', 'mann', 'frau', 'fahrer', 'führer', 'meister', 'beamter', 'wächter', 'retter'],
-  },
-  {
-    id: 'berufe-tastatur',
-    category: 'berufe',
-    difficulty: 'mittel',
-    promptText: 'Nenne eine Taste auf einer deutschen Computertastatur',
-    constraintHint: 'Tastenbezeichnung oder Sonderzeichen-Taste',
-    mode: 'semantic',
-    commonExamples: ['Leertaste', 'Enter', 'Shift', 'Escape'],
-    rareExamples: ['Rollen', 'Druck', 'AltGr', 'Einfügen'],
-    commonWords: ['leertaste', 'enter', 'eingabetaste', 'shift', 'umschalttaste', 'strg', 'steuerung', 'alt', 'escape', 'esc', 'tab', 'tabulator', 'löschtaste', 'backspace', 'entf', 'entfernen'],
-    mediumWords: ['feststelltaste', 'capslock', 'altgr', 'windows-taste', 'windowstaste', 'pfeiltaste', 'pfeiltasten', 'rückschritttaste', 'pos1', 'ende', 'einfügen', 'einfg', 'bild-auf', 'bild-ab', 'numlock', 'num-taste', 'funktionstaste', 'f1', 'f2', 'f5', 'f12'],
-    rareWords: ['druck', 'drucken', 'rollen', 'pause', 'untbr', 'unterbrechen', 'kontextmenü', 'menütaste', 'raute', 'rautetaste', 'sternchen', 'plus-taste', 'minus-taste', 'zirkumflex', 'akzenttaste'],
-    krillionWords: ['s-abf', 'sysrq', 'scroll-lock', 'num-sperre', 'gravis', 'akut', 'tilde', 'tothalbtaste', 'tottaste', 'kompositionstaste', 'super-taste', 'meta-taste', 'hyper-taste', 'backslash'],
-  },
-
-  // ======================== KULTUR, MUSIK & KUNST ========================
-  {
-    id: 'kultur-instrument-ohne-tasten',
+    id: 'kultur-instrument',
     category: 'kultur',
     difficulty: 'leicht',
-    promptText: 'Nenne ein Musikinstrument ohne Tasten',
-    constraintHint: 'Saiten-, Blas-, Zupf-, Streich- oder Schlaginstrument',
+    promptText: 'Ein Musikinstrument',
+    constraintHint: 'Beliebiges Instrument (Tasten, Saiten, Bläser, Schlagwerk)',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Gitarre', 'Geige', 'Trommel', 'Flöte'],
+    commonExamples: ['Gitarre', 'Klavier', 'Geige', 'Schlagzeug'],
     rareExamples: ['Theremin', 'Didgeridoo', 'Bandoneon'],
-    commonWords: ['gitarre', 'geige', 'violine', 'flöte', 'blockflöte', 'trommel', 'schlagzeug', 'trompete', 'saxofon', 'saxophon', 'harfe', 'bass', 'ukulele'],
-    mediumWords: ['cello', 'violoncello', 'kontrabass', 'bratsche', 'viola', 'e-gitarre', 'banjo', 'mandoline', 'laute', 'zither', 'querflöte', 'panflöte', 'klarinette', 'oboe', 'fagott', 'posaune', 'tuba', 'waldhorn', 'horn', 'pauke', 'xylofon', 'xylophon', 'triangel', 'tamburin', 'bongos', 'kongas', 'cajon', 'mundharmonika', 'dudelsack', 'alphorn'],
-    rareWords: ['balalaika', 'sitar', 'marimba', 'vibraphon', 'glockenspiel', 'okarina', 'piccoloflöte', 'kontrafagott', 'baritonsaxophon', 'cornett', 'kornett', 'flügelhorn', 'sousaphon', 'kesselpauke', 'maracas', 'kastagnetten', 'gong', 'tam-tam', 'klangschale', 'didgeridoo', 'maultrommel', 'hackbrett'],
-    krillionWords: ['theremin', 'nyckelharpa', 'drehleier', 'erhu', 'koto', 'shamisen', 'oud', 'bouzouki', 'charango', 'berimbau', 'kalimba', 'mbira', 'hang', 'handpan', 'vuvuzela', 'serpent', 'krummhorn', 'schalmei', 'zink', 'glas-harmonika', 'singende säge', 'regenmacher'],
-    compoundHeads: ['gitarre', 'flöte', 'trommel', 'horn', 'geige', 'bass', 'harfe', 'pauke', 'phon', 'fon', 'pfeife', 'glocke'],
+    commonWords: ['klavier', 'piano', 'flügel', 'keyboard', 'orgel', 'gitarre', 'e-gitarre', 'bass', 'geige', 'violine', 'flöte', 'blockflöte', 'trommel', 'schlagzeug', 'trompete', 'saxofon', 'saxophon', 'harfe', 'ukulele', 'akkordeon'],
+    mediumWords: ['cello', 'violoncello', 'kontrabass', 'bratsche', 'banjo', 'mandoline', 'laute', 'zither', 'querflöte', 'panflöte', 'klarinette', 'oboe', 'fagott', 'posaune', 'tuba', 'waldhorn', 'horn', 'pauke', 'xylofon', 'xylophon', 'triangel', 'tamburin', 'bongos', 'kongas', 'cajon', 'mundharmonika', 'dudelsack', 'alphorn', 'cembalo'],
+    rareWords: ['balalaika', 'sitar', 'marimba', 'vibraphon', 'glockenspiel', 'okarina', 'piccoloflöte', 'kontrafagott', 'flügelhorn', 'kastagnetten', 'gong', 'klangschale', 'didgeridoo', 'maultrommel', 'hackbrett', 'bandoneon'],
+    krillionWords: ['theremin', 'nyckelharpa', 'drehleier', 'erhu', 'koto', 'shamisen', 'oud', 'bouzouki', 'charango', 'berimbau', 'kalimba', 'handpan', 'vuvuzela', 'krummhorn', 'schalmei'],
+    compoundHeads: ['gitarre', 'flöte', 'trommel', 'horn', 'geige', 'bass', 'harfe', 'pauke', 'phon', 'fon', 'klavier', 'orgel'],
   },
   {
-    id: 'kultur-tanz',
+    id: 'kultur-farbe',
     category: 'kultur',
-    difficulty: 'mittel',
-    promptText: 'Nenne einen Tanz oder Tanzstil',
-    constraintHint: 'Gesellschaftstanz, Volkstanz oder moderner Tanz',
+    difficulty: 'leicht',
+    promptText: 'Eine Farbe',
+    constraintHint: 'Farbbezeichnung oder Farbton',
     mode: 'semantic',
-    requireNoun: true,
-    commonExamples: ['Walzer', 'Tango', 'Salsa', 'Ballett'],
-    rareExamples: ['Tarantella', 'Mazurka', 'Krump'],
-    commonWords: ['walzer', 'tango', 'salsa', 'ballett', 'hip-hop', 'breakdance', 'rocknroll', 'disco', 'fox', 'foxtrott', 'polka'],
-    mediumWords: ['wiener walzer', 'langsamer walzer', 'cha-cha-cha', 'rumba', 'samba', 'jive', 'paso doble', 'quickstep', 'discofox', 'swing', 'lindy hop', 'charleston', 'twist', 'mambo', 'merengue', 'bachata', 'flamenco', 'stepptanz', 'bauchtanz', 'line dance', 'volkstanz', 'schuhplattler'],
-    rareWords: ['menuett', 'gavotte', 'polonaise', 'mazurka', 'quadrille', 'csárdás', 'tschardschas', 'tarantella', 'sirtaki', 'bolero', 'fandango', 'hula', 'capoeira', 'voguing', 'waacking', 'popping', 'locking', 'krumping', 'contemporary', 'ausdruckstanz'],
-    krillionWords: ['courante', 'sarabande', 'allemande', 'gigue', 'passacaglia', 'chaconne', 'pavane', 'galliarde', 'bourrée', 'farandole', 'rigodon', 'forró', 'kizomba', 'zouk', 'ländler', 'zwiefacher', 'boarischer', 'kolo', 'hora', 'hopak', 'kasatschok'],
-    compoundHeads: ['walzer', 'tanz', 'fox', 'tango'],
-  },
-  {
-    id: 'kultur-farbe-speziell',
-    category: 'kultur',
-    difficulty: 'mittel',
-    promptText: 'Nenne eine Farbe, die NICHT zu den Grundfarben Rot, Blau, Gelb oder Grün zählt',
-    constraintHint: 'Farbbezeichnung, Nuance oder Pigment (Adjektiv oder Substantiv)',
-    mode: 'semantic',
-    commonExamples: ['Orange', 'Lila', 'Violett', 'Braun', 'Schwarz', 'Weiß'],
-    rareExamples: ['Ocker', 'Magenta', 'Coelinblau', 'Zinnober'],
-    commonWords: ['orange', 'lila', 'violett', 'braun', 'schwarz', 'weiß', 'grau', 'rosa', 'pink', 'beige', 'gold', 'silber', 'türkis'],
-    mediumWords: ['purpur', 'magenta', 'cyan', 'indigo', 'bordeaux', 'weinrot', 'karmin', 'karminrot', 'scharlach', 'ocker', 'terrakotta', 'oliv', 'khaki', 'petrol', 'mint', 'lavendel', 'flieder', 'aubergine', 'koralle', 'lachs', 'apricot', 'creme', 'elfenbein', 'anthrazit', 'silbergrau', 'bronze', 'kupfer', 'marineblau', 'himmelblau'],
-    rareWords: ['zinnober', 'kobalt', 'ultramarin', 'preußischblau', 'vermilion', 'sepia', 'umbra', 'siena', 'maigrün', 'smaragd', 'jade', 'aquamarin', 'bernstein', 'safran', 'senfgelb', 'mahagoni', 'kastanie', 'taupe', 'ecru', 'champagner', 'perlmutt', 'malve', 'fuchsia', 'amaranth'],
-    krillionWords: ['coelinblau', 'lapislazuli', 'karthamin', 'tyrischer purpur', 'krapplack', 'caput mortuum', 'paynesgrau', 'vandyckbraun', 'neapelgelb', 'kadmium', 'chromoxid', 'viridian', 'chartreuse', 'celadon', 'seladon', 'alabaster', 'obsidian', 'verdigris', 'grünspan', 'karmesin'],
+    commonExamples: ['Rot', 'Blau', 'Grün', 'Gelb', 'Lila'],
+    rareExamples: ['Ocker', 'Zinnober', 'Coelinblau'],
+    commonWords: ['rot', 'blau', 'grün', 'gelb', 'schwarz', 'weiß', 'grau', 'braun', 'orange', 'lila', 'violett', 'rosa', 'pink', 'beige', 'gold', 'silber', 'türkis'],
+    mediumWords: ['purpur', 'magenta', 'cyan', 'indigo', 'bordeaux', 'weinrot', 'karmin', 'ocker', 'terrakotta', 'oliv', 'khaki', 'petrol', 'mint', 'lavendel', 'flieder', 'aubergine', 'koralle', 'lachs', 'apricot', 'creme', 'elfenbein', 'anthrazit', 'bronze', 'kupfer', 'marineblau', 'himmelblau', 'dunkelblau', 'hellblau', 'dunkelgrün', 'hellgrün'],
+    rareWords: ['zinnober', 'kobalt', 'ultramarin', 'sepia', 'umbra', 'siena', 'smaragd', 'jade', 'aquamarin', 'bernstein', 'safran', 'mahagoni', 'taupe', 'champagner', 'malve', 'fuchsia', 'amaranth', 'karmesin'],
     compoundHeads: ['rot', 'blau', 'grün', 'gelb', 'braun', 'grau', 'weiß', 'violett', 'orange'],
   },
-
-  // ======================== SPORT & FREIZEIT ========================
   {
-    id: 'sport-ohne-ball',
-    category: 'sport',
-    difficulty: 'leicht',
-    promptText: 'Nenne eine olympische Sportart, die ohne Ball gespielt wird',
-    constraintHint: 'Disziplin ohne Ball (Leichtathletik, Kampfsport, Wassersport etc.)',
+    id: 'kultur-filmgenre',
+    category: 'kultur',
+    difficulty: 'mittel',
+    promptText: 'Ein Film- oder Seriengenre',
+    constraintHint: 'Genre wie Komödie, Thriller, Horror etc.',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Schwimmen', 'Laufen', 'Turnen', 'Boxen'],
-    rareExamples: ['Biathlon', 'Moderner Fünfkampf', 'Dressurreiten'],
-    commonWords: ['schwimmen', 'laufen', 'sprint', 'marathon', 'turnen', 'boxen', 'judo', 'fechten', 'rudern', 'radfahren', 'reiten', 'ski', 'skispringen', 'eiskunstlauf', 'leichtathletik'],
-    mediumWords: ['hochsprung', 'weitsprung', 'stabhochsprung', 'dreisprung', 'speerwurf', 'diskuswurf', 'hammerwurf', 'kugelstoßen', 'hürdenlauf', 'zehnkampf', 'siebenkampf', 'ringen', 'taekwondo', 'karate', 'gewichtheben', 'bogenschießen', 'schießen', 'kanu', 'kajak', 'segeln', 'surfen', 'klettern', 'skateboarding', 'biathlon', 'langlauf', 'abfahrt', 'slalom', 'rodeln', 'bob'],
-    rareWords: ['synchronschwimmen', 'turmspringen', 'kunstspringen', 'trampolinturnen', 'rhythmische sportgymnastik', 'dressurreiten', 'vielseitigkeit', 'springreiten', 'eisschnelllauf', 'shorttrack', 'curling', 'skeleton', 'nordische kombination', 'freestyle', 'bmx', 'bahnradfahren', 'triathlon', 'freiwasserschwimmen'],
-    krillionWords: ['moderner fünfkampf', 'gehens', 'gehen', 'straßengehen', 'hindernislauf', 'wildwasserkanu', 'kanuslalom', 'skeet', 'trap', 'luftpistole', 'degenfechten', 'florettfechten', 'säbelfechten', 'griechisch-römisch', 'breakdance', 'bouldern'],
-    compoundHeads: ['lauf', 'sprung', 'wurf', 'stoßen', 'schwimmen', 'reiten', 'turnen', 'fechten', 'fahren', 'schießen', 'kampf', 'klettern'],
+    commonExamples: ['Komödie', 'Action', 'Horror', 'Thriller', 'Drama'],
+    rareExamples: ['Film noir', 'Mockumentary', 'Dystopie'],
+    commonWords: ['komödie', 'action', 'actionfilm', 'horror', 'horrorfilm', 'thriller', 'drama', 'krimi', 'kriminalfilm', 'liebesfilm', 'romanze', 'fantasy', 'science-fiction', 'sci-fi', 'abenteuer', 'abenteuerfilm', 'western', 'animation', 'animationsfilm', 'zeichentrick', 'dokumentation', 'doku', 'dokumentarfilm', 'musical', 'anime'],
+    mediumWords: ['psychothriller', 'tragikomödie', 'romcom', 'liebeskomödie', 'historienfilm', 'kriegsfilm', 'katastrophenfilm', 'superheldenfilm', 'mystery', 'grusel', 'slasher', 'splatter', 'gangsterfilm', 'mafiafilm', 'agentenfilm', 'spionagefilm', 'familienfilm', 'kinderfilm', 'sportfilm', 'biopic', 'biografie', 'sitcom', 'soap', 'telenovela'],
+    rareWords: ['film noir', 'neo-noir', 'mockumentary', 'dystopie', 'utopie', 'cyberpunk', 'steampunk', 'satire', 'parodie', 'groteske', 'melodram', 'arthouse', 'independent', 'roadmovie', 'heimatfilm', 'kostümfilm', 'mantel-und-degen', 'found footage', 'martial-arts', 'stop-motion'],
+    compoundHeads: ['film', 'komödie', 'thriller', 'drama', 'doku'],
+  },
+  {
+    id: 'sport-art',
+    category: 'sport',
+    difficulty: 'leicht',
+    promptText: 'Eine Sportart',
+    constraintHint: 'Jede bekannte Sportart',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Fußball', 'Tennis', 'Schwimmen', 'Basketball'],
+    rareExamples: ['Curling', 'Biathlon', 'Squash'],
+    commonWords: ['fußball', 'tennis', 'basketball', 'handball', 'volleyball', 'schwimmen', 'laufen', 'joggen', 'leichtathletik', 'turnen', 'boxen', 'judo', 'karate', 'radfahren', 'reiten', 'ski', 'skifahren', 'snowboard', 'eishockey', 'golf', 'tischtennis', 'badminton', 'turnen', 'tanzen', 'klettern'],
+    mediumWords: ['baseball', 'football', 'rugby', 'cricket', 'hockey', 'wasserball', 'beachvolleyball', 'fechten', 'ringen', 'taekwondo', 'kickboxen', 'mma', 'rudern', 'kanu', 'kajak', 'segeln', 'surfen', 'windsurfen', 'kitesurfen', 'tauchen', 'skaten', 'skateboarding', 'biathlon', 'langlauf', 'skispringen', 'eiskunstlauf', 'eisschnelllauf', 'rodeln', 'bob', 'bouldern', 'triathlon', 'marathon', 'bogenschießen', 'schießen', 'gewichtheben', 'darts', 'billard', 'snooker', 'bowling', 'kegeln', 'schach'],
+    rareWords: ['squash', 'padel', 'curling', 'lacrosse', 'polo', 'wasserpolo', 'synchronschwimmen', 'turmspringen', 'trampolin', 'dressurreiten', 'springreiten', 'speerwurf', 'diskuswurf', 'hammerwurf', 'kugelstoßen', 'hochsprung', 'weitsprung', 'stabhochsprung', 'zehnkampf', 'siebenkampf', 'skeleton', 'parkour', 'crossfit', 'calisthenics'],
+    compoundHeads: ['ball', 'sport', 'laufen', 'lauf', 'sprung', 'wurf', 'schwimmen', 'reiten', 'fahren', 'boxen', 'hockey', 'ski', 'turnen'],
   },
   {
     id: 'sport-brettspiel',
     category: 'sport',
     difficulty: 'leicht',
-    promptText: 'Nenne ein bekanntes Brett-, Karten- oder Gesellschaftsspiel',
-    constraintHint: 'Klassiker oder modernes Brett-/Kartenspiel',
+    promptText: 'Ein Brett- oder Kartenspiel',
+    constraintHint: 'Klassiker oder Gesellschaftsspiel',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Schach', 'Mensch ärgere dich nicht', 'Monopoly', 'Uno'],
-    rareExamples: ['Carcassonne', 'Go', 'Backgammon', 'Codenames'],
-    commonWords: ['schach', 'dame', 'mühle', 'monopoly', 'uno', 'skat', 'mau-mau', 'poker', 'kniffel', 'yahtzee', 'memory', 'domino', 'mikado', 'halma', 'risiko'],
-    mediumWords: ['catan', 'siedler von catan', 'carcassonne', 'scrabble', 'tabu', 'activity', 'cluedo', 'scotland yard', 'backgammon', 'knack', 'rommé', 'canasta', 'doppelkopf', 'schafkopf', 'tarock', 'bridge', 'blackjack', 'bingo', 'jenga', 'vier gewinnt', 'schiffe versenken', 'twister', 'labyrinth'],
-    rareWords: ['go', 'shogi', 'mahjong', 'mahjongg', 'mancala', 'kalaha', 'azul', 'flügelschlag', 'wingspan', 'zug um zug', 'pandemie', 'pandemic', 'codenames', 'dixit', 'splendor', 'dominion', '7 wonders', 'agricola', 'terraforming mars', 'arche nova', 'sagaland', 'malefiz', 'tricky', 'wizard', 'ligretto', 'phase 10'],
-    krillionWords: ['pachisi', 'senet', 'hnefatafl', 'reversi', 'othello', 'quarto', 'quoridor', 'hive', 'patchwork', 'scoville', 'brass', 'root', 'spirit island', 'gloomhaven', 'concordia', 'tzolk’in', 'puerto rico', 'tigris und euphrat', 'hanabi', 'love letter', 'skull king', 'werwölfe'],
+    commonExamples: ['Schach', 'Monopoly', 'Uno', 'Poker'],
+    rareExamples: ['Carcassonne', 'Codenames', 'Backgammon'],
+    commonWords: ['schach', 'dame', 'mühle', 'monopoly', 'uno', 'skat', 'mau-mau', 'poker', 'kniffel', 'yahtzee', 'memory', 'domino', 'mikado', 'halma', 'risiko', 'mensch ärgere dich nicht'],
+    mediumWords: ['catan', 'carcassonne', 'scrabble', 'tabu', 'activity', 'cluedo', 'scotland yard', 'backgammon', 'knack', 'rommé', 'canasta', 'doppelkopf', 'schafkopf', 'bridge', 'blackjack', 'bingo', 'jenga', 'vier gewinnt', 'schiffe versenken', 'twister', 'labyrinth'],
+    rareWords: ['go', 'shogi', 'mahjong', 'azul', 'flügelschlag', 'zug um zug', 'pandemie', 'codenames', 'dixit', 'splendor', 'dominion', 'agricola', 'malefiz', 'wizard', 'ligretto', 'phase 10', 'werwölfe'],
   },
 
-  // ======================== WISSENSCHAFT & WELTRAUM ========================
+  // ======================== KÖRPER, NATUR, BUCHSTABEN ========================
   {
-    id: 'wissen-element',
+    id: 'wissen-koerperteil',
     category: 'wissenschaft',
-    difficulty: 'mittel',
-    promptText: 'Nenne ein chemisches Element aus dem Periodensystem',
-    constraintHint: 'Deutscher Name eines chemischen Elements',
+    difficulty: 'leicht',
+    promptText: 'Ein Körperteil oder Organ',
+    constraintHint: 'Menschliches Körperteil oder Organ',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Sauerstoff', 'Wasserstoff', 'Gold', 'Eisen'],
-    rareExamples: ['Molybdän', 'Yttrium', 'Gadolinium'],
-    commonWords: ['wasserstoff', 'sauerstoff', 'stickstoff', 'kohlenstoff', 'helium', 'gold', 'silber', 'eisen', 'kupfer', 'aluminium', 'blei', 'quecksilber', 'zink', 'zinn', 'platin', 'uran', 'chlor', 'natrium', 'kalium', 'kalzium', 'calcium', 'magnesium'],
-    mediumWords: ['lithium', 'neon', 'argon', 'fluor', 'schwefel', 'phosphor', 'silizium', 'silicium', 'bor', 'titan', 'chrom', 'nickel', 'kobalt', 'cobalt', 'mangan', 'wolfram', 'jod', 'iod', 'brom', 'barium', 'radium', 'plutonium', 'radon', 'krypton', 'xenon', 'lithium', 'beryllium', 'arsen', 'selen', 'cadmium', 'kadmium', 'wismut', 'bismut'],
-    rareWords: ['gallium', 'germanium', 'rubidium', 'strontium', 'yttrium', 'zirkonium', 'niob', 'molybdän', 'rhodium', 'palladium', 'indium', 'antimon', 'tellur', 'cäsium', 'caesium', 'lanthan', 'cer', 'neodym', 'tantal', 'iridium', 'osmium', 'thallium', 'thorium', 'polonium', 'astat', 'francium'],
-    krillionWords: ['scandium', 'vanadium', 'technetium', 'ruthenium', 'praseodym', 'promethium', 'samarium', 'europium', 'gadolinium', 'terbium', 'dysprosium', 'holmium', 'erbium', 'thulium', 'ytterbium', 'lutetium', 'hafnium', 'rhenium', 'actinium', 'protactinium', 'neptunium', 'americium', 'curium', 'berkelium', 'californium', 'einsteinium', 'fermium', 'oganesson', 'tenness', 'nihonium', 'flerovium', 'livermorium'],
+    commonExamples: ['Kopf', 'Hand', 'Fuß', 'Herz', 'Auge'],
+    rareExamples: ['Schlüsselbein', 'Milz', 'Trommelfell'],
+    commonWords: ['kopf', 'arm', 'bein', 'hand', 'fuß', 'finger', 'zeh', 'zehe', 'auge', 'ohr', 'nase', 'mund', 'zahn', 'zähne', 'zunge', 'hals', 'nacken', 'schulter', 'rücken', 'brust', 'bauch', 'knie', 'ellbogen', 'ellenbogen', 'herz', 'lunge', 'magen', 'leber', 'niere', 'gehirn', 'hirn', 'haut', 'haar', 'knochen'],
+    mediumWords: ['stirn', 'wange', 'kinn', 'lippe', 'augenbraue', 'wimper', 'daumen', 'zeigefinger', 'mittelfinger', 'ringfinger', 'kleiner finger', 'handgelenk', 'fußgelenk', 'knöchel', 'ferse', 'wade', 'schienbein', 'oberschenkel', 'hüfte', 'becken', 'rippe', 'wirbelsäule', 'schädel', 'kiefer', 'kehlkopf', 'speiseröhre', 'luftröhre', 'darm', 'dünndarm', 'dickdarm', 'blinddarm', 'blase', 'milz', 'gallenblase', 'muskel', 'sehne'],
+    rareWords: ['schlüsselbein', 'schulterblatt', 'brustbein', 'kniescheibe', 'achillessehne', 'trommelfell', 'netzhaut', 'hornhaut', 'iris', 'pupille', 'zwerchfell', 'bauchspeicheldrüse', 'schilddrüse', 'mandeln', 'lymphknoten', 'steißbein', 'jochbein', 'ohrloch', 'ohrläppchen', 'nasenbein', 'rachen', 'gaumen', 'zäpfchen'],
+    compoundHeads: ['finger', 'bein', 'arm', 'knochen', 'gelenk', 'haut', 'zahn', 'muskel', 'drüse', 'darm', 'röhre', 'fell', 'blatt'],
   },
   {
-    id: 'wissen-weltraum',
-    category: 'wissenschaft',
-    difficulty: 'mittel',
-    promptText: 'Nenne einen Begriff aus der Astronomie oder Raumfahrt',
-    constraintHint: 'Himmelskörper, Phänomen oder Raumfahrtbegriff',
+    id: 'alltag-natur',
+    category: 'tiere',
+    difficulty: 'leicht',
+    promptText: 'Etwas in der Natur oder im Wald',
+    constraintHint: 'Pflanze, Baum, Landschaft oder Naturteil',
     mode: 'semantic',
     requireNoun: true,
-    commonExamples: ['Stern', 'Planet', 'Mond', 'Sonne', 'Rakete'],
-    rareExamples: ['Pulsar', 'Quasar', 'Perihel', 'Lagrange-Punkt'],
-    commonWords: ['stern', 'planet', 'mond', 'sonne', 'erde', 'mars', 'jupiter', 'saturn', 'venus', 'merkur', 'uranus', 'neptun', 'pluto', 'galaxie', 'milchstraße', 'komet', 'asteroid', 'meteor', 'rakete', 'satellit', 'astronaut', 'raumschiff', 'schwarzes loch'],
-    mediumWords: ['meteoroide', 'meteorit', 'sternbild', 'nebel', 'supernova', 'roter riese', 'weißer zwerg', 'neutronenstern', 'exoplanet', 'orbit', 'umlaufbahn', 'sonnenfinsternis', 'mondfinsternis', 'polarlicht', 'teleskop', 'raumstation', 'mondlandung', 'lichtjahr', 'gravitation', 'schwerkraft', 'urknall', 'kosmos', 'universum', 'kuipergürtel', 'oortsche wolke', 'andromeda'],
-    rareWords: ['pulsar', 'quasar', 'magnetar', 'brauner zwerg', 'doppelstern', 'gravitationswelle', 'ereignishorizont', 'singularität', 'parsec', 'astronome', 'kosmologie', 'rotverschiebung', 'sonnenwind', 'korona', 'protuberanz', 'perihel', 'aphel', 'ekliptik', 'zenit', 'nadir', 'azimut', 'kapsel', 'hitzechild', 'hitzeschild'],
-    krillionWords: ['lagrange-punkt', 'schwarzschildradius', 'roche-grenze', 'chandrasekhar-grenze', 'hubble-konstante', 'kilonova', 'blazar', 'hyperriese', 'wolf-rayet-stern', 'cepheid', 'syzygie', 'nutation', 'präzession', 'albedo', 'helioseismologie', 'dyson-sphäre', 'exoplanetenforschung', 'schwingby', 'swing-by'],
-    compoundHeads: ['stern', 'planet', 'mond', 'galaxie', 'nebel', 'loch', 'schiff', 'station', 'komet', 'bahn', 'finsternis'],
+    commonExamples: ['Baum', 'Blume', 'Pilz', 'Moos', 'Stein'],
+    rareExamples: ['Farn', 'Lichtung', 'Brennnessel'],
+    commonWords: ['baum', 'wald', 'strauch', 'busch', 'blume', 'gras', 'wiese', 'blatt', 'blätter', 'ast', 'zweig', 'stamm', 'wurzel', 'rinde', 'moos', 'pilz', 'stein', 'fels', 'felsen', 'berg', 'hügel', 'tal', 'fluss', 'bach', 'see', 'teich', 'wasserfall', 'erde', 'sand', 'erde'],
+    mediumWords: ['eiche', 'buche', 'birke', 'tanne', 'fichte', 'kiefer', 'ahorn', 'linde', 'weide', 'kastanie', 'palme', 'farn', 'efeu', 'brennnessel', 'löwenzahn', 'gänseblümchen', 'klee', 'distel', 'schilf', 'brombeere', 'himbeere', 'heidelbeere', 'waldbeere', 'tannenzapfen', 'eichel', 'lichtung', 'pfad', 'wanderweg', 'quelle', 'höhle', 'schlucht', 'moor', 'sumpf'],
+    rareWords: ['flechte', 'harz', 'bernstein', 'buchenwald', 'mischwald', 'nadelwald', 'laubbaum', 'nadelbaum', 'unterholz', 'dickicht', 'wurzelwerk', 'schachtelhalm', 'bambus', 'steppe', 'tundra', 'gletscher', 'moräne', 'kies', 'granit', 'basalt'],
+    compoundHeads: ['baum', 'wald', 'blume', 'pilz', 'blatt', 'stein', 'beere', 'gras', 'moos', 'bach', 'fluss', 'berg', 'weg'],
+  },
+  {
+    id: 'alltag-tasche',
+    category: 'alltag',
+    difficulty: 'leicht',
+    promptText: 'Etwas, das man in der Tasche hat',
+    constraintHint: 'Kleiner Gegenstand für unterwegs',
+    mode: 'semantic',
+    requireNoun: true,
+    commonExamples: ['Handy', 'Schlüssel', 'Geldbeutel', 'Taschentuch'],
+    rareExamples: ['Einkaufschip', 'Labello', 'Zahnstocher'],
+    commonWords: ['handy', 'smartphone', 'schlüssel', 'portemonnaie', 'geldbeutel', 'geldbörse', 'taschentuch', 'kugelschreiber', 'feuerzeug', 'münze', 'geld'],
+    mediumWords: ['schlüsselbund', 'kopfhörer', 'ohrhörer', 'lippenbalsam', 'lippenstift', 'kaugummi', 'bonbon', 'ausweis', 'personalausweis', 'führerschein', 'kreditkarte', 'ec-karte', 'fahrkarte', 'ticket', 'quittung', 'kassenbon', 'notizzettel', 'bleistift', 'taschenmesser', 'taschenuhr', 'brille', 'sonnenbrille', 'powerbank'],
+    rareWords: ['einkaufschip', 'zahnstocher', 'nagelknipser', 'pinzette', 'desinfektionsgel', 'handcreme', 'streichhölzer', 'kompass', 'flaschenöffner', 'usb-stick', 'speicherkarte', 'plektrum', 'würfel', 'glücksbringer', 'murmel', 'haargummi', 'haarklammer', 'sicherheitsnadel'],
+    compoundHeads: ['schlüssel', 'karte', 'tuch', 'messer', 'stift', 'zettel', 'lampe', 'chip', 'hörer', 'stick'],
   },
 
-  // ======================== WORTRÄTSEL & BUCHSTABEN ========================
+  // ======================== BUCHSTABEN & WORT-KOMBIS ========================
   {
-    id: 'buchstaben-doppel-doppel',
+    id: 'buchstaben-doppel',
     category: 'buchstaben',
-    difficulty: 'schwer',
-    promptText: 'Nenne ein deutsches Wort mit zwei verschiedenen Doppelbuchstaben (z. B. ‚Schifffahrt‘ oder ‚Balletttänzer‘)',
-    constraintHint: 'Mindestens zwei Paare gleicher benachbarter Buchstaben (auch dreifache zählen!)',
+    difficulty: 'leicht',
+    promptText: 'Ein Wort mit Doppelbuchstaben (z. B. Affe, Kaffee)',
+    constraintHint: 'Zwei gleiche Buchstaben direkt nebeneinander',
     mode: 'structural',
-    commonExamples: ['Schifffahrt', 'Hoffnung', 'Klassenzimmer'],
-    rareExamples: ['Sauerstoffflasche', 'Kaffeeernte', 'Brennnessel'],
+    commonExamples: ['Affe', 'Kaffee', 'Tasse', 'Sommer'],
+    rareExamples: ['Schifffahrt', 'Brennnessel', 'Sauerstoffflasche'],
     structuralCheck: (word) => {
-      const matches = word.toLowerCase().match(/([a-zäöüß])\1/g);
-      if (!matches || matches.length < 2) {
-        return { ok: false, reason: `„${word}“ braucht mindestens zwei Doppelbuchstaben-Paare.` };
+      if (!/(.)\1/i.test(word)) {
+        return { ok: false, reason: `„${word}“ hat keinen Doppelbuchstaben.` };
       }
-      const uniquePairs = new Set(matches);
-      if (uniquePairs.size < 2 && matches.length < 2) {
-        return { ok: false, reason: 'Es werden zwei verschiedene Doppelbuchstaben-Stellen benötigt.' };
-      }
-      const rarity = word.length >= 13 ? 92 : word.length >= 10 ? 75 : 50;
+      const pairs = word.toLowerCase().match(/([a-zäöüß])\1/g) ?? [];
+      const rarity = pairs.length >= 2 ? 78 : Math.min(85, 22 + Math.max(0, word.length - 5) * 6);
       return { ok: true, rarityOverride: rarity };
     },
   },
@@ -507,11 +537,11 @@ const PROMPTS: PromptDefinition[] = [
     id: 'buchstaben-qxy',
     category: 'buchstaben',
     difficulty: 'mittel',
-    promptText: 'Nenne ein deutsches Wort, das ein „Q“, „X“ oder „Y“ enthält',
-    constraintHint: 'Beliebiges korrekt geschriebenes deutsches Wort mit Q, X oder Y',
+    promptText: 'Ein Wort mit Q, X oder Y',
+    constraintHint: 'Deutsches Wort mit mindestens einem Q, X oder Y',
     mode: 'structural',
     commonExamples: ['Qualle', 'Taxi', 'Boxen', 'Yoga'],
-    rareExamples: ['Quastenflosser', 'Xylophon', 'Zylinderkopf'],
+    rareExamples: ['Quastenflosser', 'Xylophon', 'Zylinder'],
     structuralCheck: (word) => {
       if (!/[qxy]/i.test(word)) {
         return { ok: false, reason: `„${word}“ enthält weder Q, X noch Y.` };
@@ -525,19 +555,16 @@ const PROMPTS: PromptDefinition[] = [
     id: 'buchstaben-eszett',
     category: 'buchstaben',
     difficulty: 'mittel',
-    promptText: 'Nenne ein deutsches Wort mit „ß“, das KEIN Substantiv ist (z. B. Verb oder Adjektiv)',
-    constraintHint: 'Kleingeschriebenes Wort mit echtem „ß“ (nach langer Aussprache/Diphthong)',
+    promptText: 'Ein Wort mit „ß“',
+    constraintHint: 'Gültiges Wort mit echtem ß (z. B. Straße, groß, Fußball)',
     mode: 'structural',
-    commonExamples: ['groß', 'weiß', 'heiß', 'essen? nein -> beißen'],
-    rareExamples: ['außerordentlich', 'verdrießlich', 'müßig'],
+    commonExamples: ['Straße', 'groß', 'Fußball', 'weiß'],
+    rareExamples: ['außerordentlich', 'verdrießlich', 'Süßigkeit'],
     structuralCheck: (word) => {
       if (!word.includes('ß')) {
-        return { ok: false, reason: `„${word}“ enthält kein „ß“.` };
+        return { ok: false, reason: `„${word}“ hat kein „ß“.` };
       }
-      if (/^[A-ZÄÖÜ]/.test(word)) {
-        return { ok: false, reason: 'Substantive (großgeschrieben) sind hier nicht erlaubt – nenne ein kleingeschriebenes Verb, Adjektiv oder Adverb!' };
-      }
-      const rarity = word.length >= 10 ? 85 : word.length >= 7 ? 60 : 25;
+      const rarity = word.length >= 10 ? 84 : word.length >= 7 ? 56 : 24;
       return { ok: true, rarityOverride: rarity };
     },
   },
@@ -545,182 +572,120 @@ const PROMPTS: PromptDefinition[] = [
     id: 'buchstaben-ohne-e',
     category: 'buchstaben',
     difficulty: 'schwer',
-    promptText: 'Nenne ein deutsches Substantiv mit mindestens 7 Buchstaben, das KEIN „E“ enthält',
-    constraintHint: 'Großgeschriebenes Nomen, Länge >= 7, ohne den Buchstaben e/E',
+    promptText: 'Ein Wort mit mind. 6 Buchstaben OHNE „E“',
+    constraintHint: 'Kein einziger Buchstabe E erlaubt, mind. 6 Zeichen',
     mode: 'structural',
-    requireNoun: true,
-    commonExamples: ['Ausflug', 'Bahnhof', 'Flughafen? nein -> Krokodil'],
-    rareExamples: ['Donauschifffahrt? nein -> Rundfunk', 'Wachstum', 'Rhythmus'],
+    commonExamples: ['Krokodil', 'Bahnhof', 'Ausflug'],
+    rareExamples: ['Rhythmus', 'Wachstum', 'Rundfunk'],
     structuralCheck: (word) => {
       if (word.toLowerCase().includes('e')) {
-        return { ok: false, reason: `„${word}“ enthält den Buchstaben „E“.` };
+        return { ok: false, reason: `„${word}“ enthält ein „E“.` };
       }
-      if (word.length < 7) {
-        return { ok: false, reason: `„${word}“ hat nur ${word.length} Buchstaben (mindestens 7 nötig).` };
+      if (word.length < 6) {
+        return { ok: false, reason: `Mindestens 6 Buchstaben nötig (${word.length}).` };
       }
-      const rarity = Math.min(98, 45 + (word.length - 7) * 9);
+      const rarity = Math.min(98, 42 + (word.length - 6) * 8);
       return { ok: true, rarityOverride: rarity };
     },
   },
   {
-    id: 'buchstaben-drei-vokale-in-folge',
-    category: 'buchstaben',
-    difficulty: 'schwer',
-    promptText: 'Nenne ein deutsches Wort mit drei Vokalen direkt hintereinander (z. B. ‚Abenteuer‘, ‚Feuer‘, ‚Bauer‘)',
-    constraintHint: '3 Vokale (a, e, i, o, u, ä, ö, ü) direkt nebeneinander',
-    mode: 'structural',
-    commonExamples: ['Feuer', 'Bauer', 'Abenteuer', 'Mauer'],
-    rareExamples: ['Schauspieler', 'Vertrauen', 'Seeelefant', 'Tauwetter? nein -> Treue'],
-    structuralCheck: (word) => {
-      if (!/[aeiouäöü]{3}/i.test(word)) {
-        return { ok: false, reason: `„${word}“ hat keine drei Vokale direkt hintereinander.` };
-      }
-      const rarity = word.length >= 10 ? 84 : word.length >= 7 ? 56 : 25;
-      return { ok: true, rarityOverride: rarity };
-    },
-  },
-  {
-    id: 'buchstaben-palindrom-oder-anfang-ende',
+    id: 'buchstaben-anfang-ende',
     category: 'buchstaben',
     difficulty: 'mittel',
-    promptText: 'Nenne ein deutsches Wort, das mit demselben Buchstaben beginnt und endet (mind. 6 Buchstaben)',
-    constraintHint: 'Erster und letzter Buchstabe müssen identisch sein',
+    promptText: 'Ein Wort, das gleich anfängt und endet (mind. 5 Buchstaben)',
+    constraintHint: 'Erster und letzter Buchstabe identisch',
     mode: 'structural',
-    commonExamples: ['Ananas', 'Reiter', 'Norden', 'Sonne? nein -> Tannenbaum? nein'],
-    rareExamples: ['Reliefpfeiler', 'Eidechse', 'Osterhase? nein -> Schornsteinfegers? nein'],
+    commonExamples: ['Ananas', 'Reiter', 'Norden'],
+    rareExamples: ['Eidechse', 'Reliefpfeiler', 'Radar'],
     structuralCheck: (word) => {
-      if (word.length < 6) {
-        return { ok: false, reason: `„${word}“ muss mindestens 6 Buchstaben lang sein.` };
+      if (word.length < 5) {
+        return { ok: false, reason: 'Mindestens 5 Buchstaben nötig.' };
       }
       const lower = word.toLowerCase();
       if (lower[0] !== lower[lower.length - 1]) {
-        return { ok: false, reason: `„${word}“ beginnt mit „${lower[0]}“ und endet auf „${lower[lower.length - 1]}“.` };
+        return { ok: false, reason: `Start „${lower[0]}“ passt nicht zu Ende „${lower[lower.length - 1]}“.` };
       }
       const isPal = lower === lower.split('').reverse().join('');
-      const rarity = isPal ? 98 : Math.min(90, 35 + (word.length - 6) * 7);
+      const rarity = isPal ? 96 : Math.min(90, 32 + (word.length - 5) * 7);
       return { ok: true, rarityOverride: rarity };
     },
   },
   {
-    id: 'buchstaben-umlaut-pflicht',
+    id: 'buchstaben-umlaut',
     category: 'buchstaben',
     difficulty: 'leicht',
-    promptText: 'Nenne ein deutsches Wort mit mindestens zwei Umlauten (ä, ö, ü)',
-    constraintHint: 'Mindestens zwei Umlaut-Zeichen im selben Wort (z. B. ‚Frühlingsblüte‘)',
+    promptText: 'Ein Wort mit ä, ö oder ü',
+    constraintHint: 'Mindestens ein Umlaut im Wort',
     mode: 'structural',
-    commonExamples: ['Bücherwürmer', 'Glückspilz? nein -> Rücksicht? nein'],
-    rareExamples: ['Frühlingsgefühle', 'Überschüssig', 'Käsebällchen'],
+    commonExamples: ['Käse', 'Bär', 'Löwe', 'Bücher'],
+    rareExamples: ['Frühlingsgefühle', 'Bücherwürmer', 'Überschüssig'],
     structuralCheck: (word) => {
       const umlauts = word.toLowerCase().match(/[äöü]/g);
-      if (!umlauts || umlauts.length < 2) {
-        return { ok: false, reason: `„${word}“ braucht mindestens zwei Umlaute (ä, ö oder ü).` };
+      if (!umlauts || umlauts.length === 0) {
+        return { ok: false, reason: `„${word}“ hat keinen Umlaut (ä, ö, ü).` };
       }
-      const rarity = Math.min(97, 42 + umlauts.length * 16 + Math.max(0, word.length - 8) * 3);
+      const rarity = Math.min(96, 22 + umlauts.length * 16 + Math.max(0, word.length - 6) * 4);
       return { ok: true, rarityOverride: rarity };
     },
   },
-  {
-    id: 'buchstaben-endung-heit-keit',
-    category: 'buchstaben',
-    difficulty: 'leicht',
-    promptText: 'Nenne ein deutsches Substantiv, das auf „-heit“ oder „-keit“ endet',
-    constraintHint: 'Abstraktes Substantiv (z. B. ‚Freiheit‘, ‚Gelassenheit‘)',
-    mode: 'structural',
-    requireNoun: true,
-    commonExamples: ['Freiheit', 'Gesundheit', 'Wahrheit', 'Schönheit'],
-    rareExamples: ['Geistesgegenwärtigkeit', 'Zögerlichkeit', 'Unverfrorenheit'],
-    structuralCheck: (word) => {
-      const lower = word.toLowerCase();
-      if (!lower.endsWith('heit') && !lower.endsWith('keit')) {
-        return { ok: false, reason: `„${word}“ endet nicht auf „-heit“ oder „-keit“.` };
-      }
-      if (word.length < 7) {
-        return { ok: false, reason: 'Bitte nenne ein vollständiges Substantiv.' };
-      }
-      const rarity = Math.min(96, 20 + Math.max(0, word.length - 8) * 6);
-      return { ok: true, rarityOverride: rarity };
-    },
-  },
-
-  // ======================== ZUSAMMENGESETZTE WÖRTER (KOMPOSITA) ========================
   {
     id: 'komposita-wasser',
     category: 'komposita',
     difficulty: 'leicht',
-    promptText: 'Nenne ein zusammengesetztes Wort, das mit „Wasser-“ beginnt',
-    constraintHint: 'Kompositum mit „Wasser“ als Bestimmungswort (mind. 9 Buchstaben)',
+    promptText: 'Ein Wort, das mit „Wasser-“ beginnt',
+    constraintHint: 'Zusammengesetztes Wort mit Wasser am Anfang',
     mode: 'structural',
     requireNoun: true,
     commonExamples: ['Wasserfall', 'Wasserflasche', 'Wassermelone'],
-    rareExamples: ['Wasserstoffperoxid', 'Wasserverdrängung', 'Wasserwaage'],
+    rareExamples: ['Wasserstoffperoxid', 'Wasserwaage'],
     structuralCheck: (word, analysis) => {
       const lower = word.toLowerCase();
-      if (!lower.startsWith('wasser') || word.length < 9) {
-        return { ok: false, reason: 'Das Wort muss mit „Wasser“ beginnen und mindestens 9 Buchstaben haben.' };
+      if (!lower.startsWith('wasser') || word.length < 8) {
+        return { ok: false, reason: 'Muss mit „Wasser“ beginnen (mind. 8 Buchstaben).' };
       }
-      const rarity = analysis.isCompound ? Math.min(95, 38 + word.length * 2.2) : Math.min(85, 25 + word.length * 2);
+      const rarity = analysis.isCompound ? Math.min(95, 36 + word.length * 2.2) : Math.min(85, 25 + word.length * 2);
       return { ok: true, rarityOverride: Math.round(rarity) };
-    },
-  },
-  {
-    id: 'komposita-tief-hoch',
-    category: 'komposita',
-    difficulty: 'mittel',
-    promptText: 'Nenne ein zusammengesetztes Wort mit „Tief-“ oder „Hoch-“ am Anfang',
-    constraintHint: 'Zusammengesetztes Nomen oder Adjektiv (z. B. ‚Tiefsee‘, ‚Hochhaus‘)',
-    mode: 'structural',
-    commonExamples: ['Hochhaus', 'Tiefsee', 'Hochzeit', 'Tiefgarage'],
-    rareExamples: ['Tiefseeforschung', 'Hochleistungsrechner', 'Tiefkühlkost'],
-    structuralCheck: (word) => {
-      const lower = word.toLowerCase();
-      if ((!lower.startsWith('tief') && !lower.startsWith('hoch')) || word.length < 7) {
-        return { ok: false, reason: 'Das Wort muss mit „Tief“ oder „Hoch“ beginnen und zusammengesetzt sein.' };
-      }
-      const rarity = Math.min(96, 28 + Math.max(0, word.length - 7) * 5);
-      return { ok: true, rarityOverride: rarity };
     },
   },
   {
     id: 'komposita-sonne-mond',
     category: 'komposita',
     difficulty: 'leicht',
-    promptText: 'Nenne ein zusammengesetztes Wort mit „Sonnen-“ oder „Mond-“ am Anfang',
-    constraintHint: 'Deutsches Kompositum (z. B. ‚Sonnenblume‘, ‚Mondfinsternis‘)',
+    promptText: 'Ein Wort mit „Sonnen-“ oder „Mond-“ am Anfang',
+    constraintHint: 'Zusammengesetztes Wort (z. B. Sonnenblume, Mondschein)',
     mode: 'structural',
     requireNoun: true,
-    commonExamples: ['Sonnenschein', 'Sonnenbrille', 'Mondschein', 'Sonnenblume'],
-    rareExamples: ['Sonnenwendfeier', 'Mondgestein', 'Sonneneruption'],
+    commonExamples: ['Sonnenschein', 'Sonnenbrille', 'Mondschein'],
+    rareExamples: ['Sonneneruption', 'Mondgestein'],
     structuralCheck: (word) => {
       const lower = word.toLowerCase();
       if ((!lower.startsWith('sonnen') && !lower.startsWith('mond')) || word.length < 8) {
-        return { ok: false, reason: 'Das Wort muss mit „Sonnen“ oder „Mond“ beginnen (mind. 8 Buchstaben).' };
+        return { ok: false, reason: 'Muss mit „Sonnen“ oder „Mond“ beginnen (mind. 8 Buchstaben).' };
       }
-      const rarity = Math.min(96, 26 + Math.max(0, word.length - 8) * 5);
+      const rarity = Math.min(95, 26 + Math.max(0, word.length - 8) * 5);
       return { ok: true, rarityOverride: rarity };
     },
   },
   {
-    id: 'komposita-lange-woerter',
+    id: 'komposita-lang',
     category: 'komposita',
     difficulty: 'schwer',
-    promptText: 'Nenne ein gültiges zusammengesetztes deutsches Substantiv mit mindestens 15 Buchstaben',
-    constraintHint: 'Reales, korrekt geschriebenes deutsches Kompositum (Länge >= 15)',
+    promptText: 'Ein langes Wort ab 12 Buchstaben',
+    constraintHint: 'Korrekt geschriebenes deutsches Wort (Länge >= 12)',
     mode: 'structural',
-    requireNoun: true,
-    commonExamples: ['Geschirrspülmaschine', 'Sehenswürdigkeit', 'Freundschaftsspiel'],
-    rareExamples: ['Rindfleischetikettierung', 'Bundesverfassungsgericht', 'Schifffahrtsgesellschaft'],
+    commonExamples: ['Kühlschranktür', 'Geburtstagskuchen', 'Schraubendreher'],
+    rareExamples: ['Bundesverfassungsgericht', 'Schifffahrtsgesellschaft'],
     structuralCheck: (word, analysis) => {
-      if (word.length < 15) {
-        return { ok: false, reason: `„${word}“ hat nur ${word.length} Buchstaben (mindestens 15 nötig).` };
+      if (word.length < 12) {
+        return { ok: false, reason: `Nur ${word.length} Buchstaben (mind. 12 nötig).` };
       }
-      const partsBoost = analysis.compoundParts ? analysis.compoundParts.length * 10 : 12;
-      const rarity = Math.min(99, 45 + (word.length - 15) * 3 + partsBoost);
+      const partsBoost = analysis.compoundParts ? analysis.compoundParts.length * 8 : 8;
+      const rarity = Math.min(99, 40 + (word.length - 12) * 3 + partsBoost);
       return { ok: true, rarityOverride: Math.round(rarity) };
     },
   },
 ];
 
-// Optional Gemini AI semantic evaluator for open-ended semantic prompts
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -740,21 +705,14 @@ async function evaluateSemanticWithGemini(
   if (!ai) return null;
 
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 1800);
-
     const response = await Promise.race([
       ai.models.generateContent({
         model: 'gemini-2.5-flash',
-        contents: `Du bist der strenge Schiedsrichter im deutschen Wortspiel „KrillTiefe“ (nach dem Vorbild von Krillion.io).
+        contents: `Du bist Schiedsrichter im deutschen Partyspiel „KrillTiefe“.
 Aufgabe: "${promptText}"
-Eingereichtes deutsches Wort: "${word}"
-Schwierigkeitsgrad: ${difficulty}
-
-Prüfe sachlich und präzise:
-1. Passt dieses Wort eindeutig und korrekt zur gestellten Aufgabe? (Keine Fantasiewörter, keine vagen Ausreden.)
-2. Wie selten/kreativ ist diese Antwort im Vergleich zum Durchschnitt? (10 = sehr offensichtlich/häufig, 40 = mittel, 75 = selten/klug, 95 = extrem selten/genial).
-Antworte ausschließlich als JSON.`,
+Wort: "${word}"
+Schwierigkeit: ${difficulty}
+Prüfe kurz und alltagsnah: Passt dieses deutsche Wort zur Aufgabe? Bewerte die Seltenheit (10 = sehr häufig, 45 = mittel, 75 = selten, 95 = extrem originell). Antworte als JSON.`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -768,12 +726,10 @@ Antworte ausschließlich als JSON.`,
           },
         },
       }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1800)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1600)),
     ]);
 
-    clearTimeout(timeoutId);
     if (!response || !response.text) return null;
-
     const parsed = JSON.parse(response.text) as {
       fits: boolean;
       rarity: number;
@@ -789,13 +745,19 @@ Antworte ausschließlich als JSON.`,
   }
 }
 
+function fisherYatesShuffle<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 export function selectPromptsForMatch(settings: RoomSettings): PromptDefinition[] {
   const excluded = new Set(settings.excludedCategories);
-  const enabled = new Set(
-    settings.enabledCategories.filter((c) => !excluded.has(c))
-  );
+  const enabled = new Set(settings.enabledCategories.filter((c) => !excluded.has(c)));
 
-  // Build custom prompt definitions if host entered custom prompts
   const customDefs: PromptDefinition[] = (settings.customPrompts || [])
     .map((text) => text.trim())
     .filter((text) => text.length >= 4)
@@ -804,35 +766,38 @@ export function selectPromptsForMatch(settings: RoomSettings): PromptDefinition[
       category: 'eigene' as CategoryId,
       difficulty: settings.difficulty,
       promptText: text,
-      constraintHint: 'Benutzerdefinierte Aufgabe des Gastgebers',
+      constraintHint: 'Eigene Aufgabe',
       mode: 'semantic' as const,
       commonExamples: [],
       rareExamples: [],
     }));
 
   let pool = PROMPTS.filter((p) => enabled.has(p.category));
-
-  // Filter by difficulty preference without starving the pool
   if (settings.difficulty === 'leicht') {
     const easyFirst = pool.filter((p) => p.difficulty === 'leicht' || p.difficulty === 'mittel');
-    if (easyFirst.length >= settings.totalRounds) pool = easyFirst;
+    if (easyFirst.length >= 8) pool = easyFirst;
   } else if (settings.difficulty === 'schwer') {
     const hardFirst = pool.filter((p) => p.difficulty === 'mittel' || p.difficulty === 'schwer');
-    if (hardFirst.length >= settings.totalRounds) pool = hardFirst;
+    if (hardFirst.length >= 8) pool = hardFirst;
   }
 
-  if (pool.length === 0) {
-    pool = [...PROMPTS];
-  }
+  if (pool.length === 0) pool = [...PROMPTS];
 
-  // Sort or shuffle
   if (settings.promptOrder === 'thematisch') {
     pool = [...pool].sort((a, b) => a.category.localeCompare(b.category));
   } else {
-    pool = [...pool].sort(() => Math.random() - 0.5);
+    // True random Fisher-Yates shuffle + anti-same-category-streak pass
+    pool = fisherYatesShuffle(pool);
+    for (let i = 1; i < pool.length; i++) {
+      if (pool[i].category === pool[i - 1].category) {
+        const swapIdx = pool.findIndex((p, idx) => idx > i && p.category !== pool[i - 1].category);
+        if (swapIdx !== -1) {
+          [pool[i], pool[swapIdx]] = [pool[swapIdx], pool[i]];
+        }
+      }
+    }
   }
 
-  // Mix in custom prompts first so hosts actually see their custom tasks!
   const combined = [...customDefs, ...pool];
   const selected: PromptDefinition[] = [];
   for (let i = 0; i < settings.totalRounds; i++) {
@@ -855,7 +820,6 @@ export async function validateWordForPrompt(
 ): Promise<WordValidationResult> {
   const trimmed = rawWord.trim();
 
-  // 1. Basic length check
   if (trimmed.length < settings.minWordLength) {
     return {
       accepted: false,
@@ -864,7 +828,7 @@ export async function validateWordForPrompt(
       rarityTier: 'ungueltig',
       points: 0,
       depthMeters: 0,
-      reason: `Zu kurz: Das Wort muss mindestens ${settings.minWordLength} Zeichen lang sein.`,
+      reason: `Zu kurz (mind. ${settings.minWordLength} Zeichen).`,
     };
   }
   if (trimmed.length > settings.maxWordLength) {
@@ -875,37 +839,19 @@ export async function validateWordForPrompt(
       rarityTier: 'ungueltig',
       points: 0,
       depthMeters: 0,
-      reason: `Zu lang: Maximal ${settings.maxWordLength} Zeichen sind erlaubt.`,
+      reason: `Zu lang (max. ${settings.maxWordLength} Zeichen).`,
     };
   }
 
-  // 2. Umlaut & ß rule check
-  const hasUmlautOrEszett = /[äöüßÄÖÜ]/.test(trimmed);
-  if (settings.umlautPolicy === 'verboten' && hasUmlautOrEszett) {
-    return {
-      accepted: false,
-      word: trimmed,
-      normalizedWord: trimmed,
-      rarityTier: 'ungueltig',
-      points: 0,
-      depthMeters: 0,
-      reason: 'In dieser Runde sind keine Umlaute (ä, ö, ü) oder „ß“ erlaubt.',
-    };
-  }
-  if (settings.umlautPolicy === 'erforderlich' && !hasUmlautOrEszett) {
-    return {
-      accepted: false,
-      word: trimmed,
-      normalizedWord: trimmed,
-      rarityTier: 'ungueltig',
-      points: 0,
-      depthMeters: 0,
-      reason: 'In dieser Runde muss das Wort mindestens einen Umlaut (ä, ö, ü) oder ein „ß“ enthalten.',
-    };
-  }
+  const preferWords = [
+    ...(prompt.commonWords ?? []),
+    ...(prompt.mediumWords ?? []),
+    ...(prompt.rareWords ?? []),
+    ...(prompt.krillionWords ?? []),
+  ];
 
-  // 3. Full German Linguistic & Spellcheck Validation
-  const analysis = germanDict.analyzeWord(trimmed, settings.customWords);
+  // Analyze word with obvious-typo auto-correction!
+  const analysis = germanDict.analyzeWord(trimmed, settings.customWords, preferWords);
 
   if (!analysis.isValidWord) {
     return {
@@ -917,16 +863,37 @@ export async function validateWordForPrompt(
       depthMeters: 0,
       reason: analysis.explanation,
       suggestion: analysis.suggestions[0],
-      uncertainNotice: analysis.caseMismatchOnly
-        ? 'Hinweis zur Groß-/Kleinschreibung – versuche es erneut!'
-        : undefined,
     };
   }
 
   const normalized = analysis.normalizedWord;
   const lower = normalized.toLowerCase();
 
-  // Check if noun capitalization is required by the prompt (e.g. animal/city/tool)
+  // Check Umlaut & ß rule AFTER obvious correction (so e.g. Strasse -> Straße is checked accurately)
+  const hasUmlautOrEszett = /[äöüßÄÖÜ]/.test(normalized);
+  if (settings.umlautPolicy === 'verboten' && hasUmlautOrEszett) {
+    return {
+      accepted: false,
+      word: trimmed,
+      normalizedWord: normalized,
+      rarityTier: 'ungueltig',
+      points: 0,
+      depthMeters: 0,
+      reason: 'Keine Umlaute (ä, ö, ü) oder „ß“ erlaubt.',
+    };
+  }
+  if (settings.umlautPolicy === 'erforderlich' && !hasUmlautOrEszett) {
+    return {
+      accepted: false,
+      word: trimmed,
+      normalizedWord: normalized,
+      rarityTier: 'ungueltig',
+      points: 0,
+      depthMeters: 0,
+      reason: 'Ein Umlaut (ä, ö, ü) oder „ß“ ist Pflicht.',
+    };
+  }
+
   if (prompt.requireNoun && !analysis.isCustomWord && !/^[A-ZÄÖÜ]/.test(normalized)) {
     return {
       accepted: false,
@@ -935,26 +902,15 @@ export async function validateWordForPrompt(
       rarityTier: 'ungueltig',
       points: 0,
       depthMeters: 0,
-      reason: 'Für diese Aufgabe wird ein großgeschriebenes Substantiv erwartet.',
+      reason: 'Hier wird ein großgeschriebenes Substantiv gesucht.',
     };
   }
 
-  // 4. Custom word added by the host is always accepted once it passes room rules
   if (analysis.isCustomWord) {
     const pts = adjustPointsForComplexity(75, settings);
-    return {
-      accepted: true,
-      word: trimmed,
-      normalizedWord: normalized,
-      rarityTier: getTierFromPoints(pts),
-      points: pts,
-      depthMeters: pts * 10,
-      reason: 'Eigenes Wort aus der Raum-Wortliste anerkannt!',
-      isCustomWord: true,
-    };
+    return buildAccepted(trimmed, normalized, pts, analysis, 'Eigenes Wort akzeptiert!');
   }
 
-  // 5. Structural prompt check
   if (prompt.mode === 'structural' && prompt.structuralCheck) {
     const check = prompt.structuralCheck(normalized, analysis);
     if (!check.ok) {
@@ -965,62 +921,45 @@ export async function validateWordForPrompt(
         rarityTier: 'ungueltig',
         points: 0,
         depthMeters: 0,
-        reason: check.reason ?? 'Das Wort erfüllt die Regel dieser Runde nicht.',
+        reason: check.reason ?? 'Passt nicht zur Regel.',
       };
     }
-
     const basePts = check.rarityOverride ?? analysis.estimatedBaseRarity;
-    const pts = adjustPointsForComplexity(basePts, settings);
-    return {
-      accepted: true,
-      word: trimmed,
-      normalizedWord: normalized,
-      rarityTier: getTierFromPoints(pts),
-      points: pts,
-      depthMeters: pts * 10,
-      reason: analysis.isCompound
-        ? `Akzeptiert (${analysis.compoundParts?.join(' + ')})`
-        : 'Regel & deutsche Rechtschreibung bestätigt!',
-      isCompound: analysis.isCompound,
-      compoundParts: analysis.compoundParts,
-    };
-  }
-
-  // 6. Semantic prompt matching (tiered lexicon -> compound head -> Gemini AI -> cautious ruling)
-  if (prompt.commonWords?.includes(lower)) {
-    const pts = adjustPointsForComplexity(12, settings);
-    return buildAccepted(trimmed, normalized, pts, analysis, 'Bekannter Klassiker – sicherer Einstieg!');
-  }
-  if (prompt.mediumWords?.includes(lower)) {
-    const pts = adjustPointsForComplexity(34, settings);
-    return buildAccepted(trimmed, normalized, pts, analysis, 'Solide Wahl – gute Tauchtiefe!');
-  }
-  if (prompt.rareWords?.includes(lower)) {
-    const pts = adjustPointsForComplexity(72, settings);
-    return buildAccepted(trimmed, normalized, pts, analysis, 'Seltener Tiefsee-Treffer!');
-  }
-  if (prompt.krillionWords?.includes(lower)) {
-    const pts = adjustPointsForComplexity(98, settings);
-    return buildAccepted(trimmed, normalized, pts, analysis, 'Einer von einer Krillion – außergewöhnlich selten!');
-  }
-
-  // Check compound heads (e.g., "Hammerhai" / "Riesenschwertfisch" / "Kräutermischsalz")
-  if (prompt.compoundHeads && prompt.compoundHeads.some((h) => lower.endsWith(h) && lower.length > h.length)) {
-    const basePts = Math.min(92, Math.max(48, analysis.estimatedBaseRarity + 12));
     const pts = adjustPointsForComplexity(basePts, settings);
     return buildAccepted(
       trimmed,
       normalized,
       pts,
       analysis,
-      analysis.isCompound
-        ? `Kompositum passend zur Kategorie (${analysis.compoundParts?.join(' + ')})`
-        : 'Passendes zusammengesetztes Wort erkannt!'
+      analysis.autoCorrectedFrom
+        ? `Korrigiert: ${analysis.autoCorrectedFrom} → ${normalized}`
+        : 'Treffer!'
     );
   }
 
-  // Custom prompt from host (no predefined lexicon):
-  // Use Gemini if available, otherwise accept any valid German dictionary word with calibrated rarity!
+  if (prompt.commonWords?.includes(lower)) {
+    const pts = adjustPointsForComplexity(14, settings);
+    return buildAccepted(trimmed, normalized, pts, analysis, 'Klassiker!');
+  }
+  if (prompt.mediumWords?.includes(lower)) {
+    const pts = adjustPointsForComplexity(38, settings);
+    return buildAccepted(trimmed, normalized, pts, analysis, 'Starke Antwort!');
+  }
+  if (prompt.rareWords?.includes(lower)) {
+    const pts = adjustPointsForComplexity(72, settings);
+    return buildAccepted(trimmed, normalized, pts, analysis, 'Seltener Fund!');
+  }
+  if (prompt.krillionWords?.includes(lower)) {
+    const pts = adjustPointsForComplexity(98, settings);
+    return buildAccepted(trimmed, normalized, pts, analysis, 'Einer von einer Krillion!');
+  }
+
+  if (prompt.compoundHeads && prompt.compoundHeads.some((h) => lower.endsWith(h) && lower.length > h.length)) {
+    const basePts = Math.min(92, Math.max(48, analysis.estimatedBaseRarity + 12));
+    const pts = adjustPointsForComplexity(basePts, settings);
+    return buildAccepted(trimmed, normalized, pts, analysis, 'Starkes Kompositum!');
+  }
+
   if (prompt.category === 'eigene') {
     const aiResult = await evaluateSemanticWithGemini(
       prompt.promptText,
@@ -1036,18 +975,16 @@ export async function validateWordForPrompt(
           rarityTier: 'ungueltig',
           points: 0,
           depthMeters: 0,
-          reason: aiResult.reason || `„${normalized}“ passt nicht zur eigenen Aufgabe.`,
+          reason: aiResult.reason || `„${normalized}“ passt nicht zur Aufgabe.`,
         };
       }
       const pts = adjustPointsForComplexity(aiResult.rarity, settings);
-      return buildAccepted(trimmed, normalized, pts, analysis, aiResult.reason || 'Zur eigenen Aufgabe anerkannt!');
+      return buildAccepted(trimmed, normalized, pts, analysis, aiResult.reason || 'Passt!');
     }
     const pts = adjustPointsForComplexity(analysis.estimatedBaseRarity, settings);
-    return buildAccepted(trimmed, normalized, pts, analysis, 'Gültiges deutsches Wort zur eigenen Aufgabe.');
+    return buildAccepted(trimmed, normalized, pts, analysis, 'Gültiges Wort!');
   }
 
-  // For standard prompts when word is valid German but not in our curated list:
-  // Try fast Gemini semantic validation first if configured
   const aiResult = await evaluateSemanticWithGemini(
     prompt.promptText,
     normalized,
@@ -1062,16 +999,13 @@ export async function validateWordForPrompt(
         rarityTier: 'ungueltig',
         points: 0,
         depthMeters: 0,
-        reason: aiResult.reason || `„${normalized}“ passt thematisch nicht zu dieser Aufgabe.`,
+        reason: aiResult.reason || `„${normalized}“ passt nicht zur Aufgabe.`,
       };
     }
     const pts = adjustPointsForComplexity(aiResult.rarity, settings);
-    return buildAccepted(trimmed, normalized, pts, analysis, aiResult.reason || 'Thematisch & sprachlich bestätigt!');
+    return buildAccepted(trimmed, normalized, pts, analysis, aiResult.reason || 'Bestätigt!');
   }
 
-  // Local deterministic fallback when word is valid German, NOT in prompt's lexicon or compound heads:
-  // Reject clearly unrelated words instead of letting players spam "Tisch" for "Meerestier",
-  // and give an informative explanation!
   return {
     accepted: false,
     word: trimmed,
@@ -1079,18 +1013,15 @@ export async function validateWordForPrompt(
     rarityTier: 'ungueltig',
     points: 0,
     depthMeters: 0,
-    reason: `„${normalized}“ ist zwar korrektes Deutsch, konnte dieser Kategorie aber nicht eindeutig zugeordnet werden.`,
-    uncertainNotice: 'Tipp: Nutze ein eindeutigeres Wort oder ein zusammengesetztes Wort der Kategorie.',
+    reason: `„${normalized}“ passt nicht eindeutig zu dieser Frage.`,
   };
 }
 
 function adjustPointsForComplexity(basePoints: number, settings: RoomSettings): number {
   let pts = basePoints;
   if (settings.wordComplexity === 'einfach') {
-    // Reward simple valid words a bit more
     pts = Math.min(100, Math.round(pts * 1.1 + 5));
   } else if (settings.wordComplexity === 'anspruchsvoll') {
-    // Common words yield less, rare compounds yield up to 100
     if (pts < 30) pts = Math.max(8, Math.round(pts * 0.75));
     else pts = Math.min(100, Math.round(pts * 1.12));
   }
@@ -1108,10 +1039,13 @@ function buildAccepted(
     accepted: true,
     word: raw,
     normalizedWord: normalized,
+    autoCorrectedFrom: analysis.autoCorrectedFrom,
     rarityTier: getTierFromPoints(points),
     points,
     depthMeters: points * 10,
-    reason,
+    reason: analysis.autoCorrectedFrom
+      ? `Korrigiert: ${analysis.autoCorrectedFrom} → ${normalized}`
+      : reason,
     isCompound: analysis.isCompound,
     compoundParts: analysis.compoundParts,
     isCustomWord: analysis.isCustomWord,

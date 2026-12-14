@@ -36,8 +36,31 @@ async function bootstrap() {
   const wss = new WebSocketServer({ server, path: '/ws' });
   const roomManager = new RoomManager();
 
+  const aliveSockets = new WeakMap<object, boolean>();
+
   wss.on('connection', (ws) => {
+    aliveSockets.set(ws, true);
+    ws.on('pong', () => {
+      aliveSockets.set(ws, true);
+    });
     roomManager.handleConnection(ws);
+  });
+
+  const heartbeatInterval = setInterval(() => {
+    for (const client of wss.clients) {
+      if (aliveSockets.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      aliveSockets.set(client, false);
+      try {
+        client.ping();
+      } catch {}
+    }
+  }, 10_000);
+
+  wss.on('close', () => {
+    clearInterval(heartbeatInterval);
   });
 
   app.get('/api/health', (_req, res) => {
