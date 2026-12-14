@@ -27,11 +27,20 @@ export interface ToastNotice {
   kind: 'info' | 'success' | 'warning' | 'error';
 }
 
+type TransportMode = 'detecting' | 'ws' | 'http';
+
+const EXTERNAL_SERVER_URL = (import.meta.env.VITE_SERVER_URL as string | undefined)?.replace(/\/$/, '') || '';
+
+function apiUrl(path: string): string {
+  return EXTERNAL_SERVER_URL ? `${EXTERNAL_SERVER_URL}${path}` : path;
+}
+
 export function useGameSocket() {
   const [playerToken] = useState<string>(() => getOrCreatePlayerToken());
   const [playerName, setPlayerNameState] = useState<string>(
     () => localStorage.getItem('krilltiefe_player_name') || ''
   );
+  const [transport, setTransport] = useState<TransportMode>('detecting');
   const [connected, setConnected] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [roomState, setRoomState] = useState<RoomStatePayload | null>(null);
@@ -42,10 +51,12 @@ export function useGameSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const activeRoomCodeRef = useRef<string | null>(null);
   const playerNameRef = useRef<string>(playerName);
+  const transportRef = useRef<TransportMode>('detecting');
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const pingTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(1);
+  const pollInFlightRef = useRef(false);
 
   const pushToast = useCallback(
     (message: string, kind: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -58,6 +69,37 @@ export function useGameSocket() {
     []
   );
 
+  const applyRoomStateUpdate = useCallback((nextState: RoomStatePayload) => {
+    activeRoomCodeRef.current = nextState.code;
+    setServerOffsetMs(nextState.serverTime - Date.now());
+    setRoomState((prev) => {
+      if (prev?.phase !== nextState.phase) {
+        if (nextState.phase === 'PLAYING' && prev?.phase === 'COUNTDOWN') {
+          soundFX.playRoundStart();
+          setLastWordFeedback(null);
+        } else if (nextState.phase === 'GAME_OVER') {
+          soundFX.playVictory();
+        } else if (nextState.phase === 'LOBBY') {
+          setLastWordFeedback(null);
+        }
+      }
+      return nextState;
+    });
+  }, []);
+
+  const applyWordFeedback = useCallback((result: WordValidationResult) => {
+    setLastWordFeedback(result);
+    if (result.accepted) {
+      if (result.rarityTier === 'krillion') {
+        soundFX.playKrillion();
+      } else {
+        soundFX.playAccepted();
+      }
+    } else {
+      soundFX.playRejected();
+    }
+  }, []);
+
   const setPlayerName = useCallback((name: string) => {
     const clean = name.slice(0, 22);
     setPlayerNameState(clean);
@@ -65,41 +107,73 @@ export function useGameSocket() {
     localStorage.setItem('krilltiefe_player_name', clean);
   }, []);
 
-  const sendMessage = useCallback((msg: ClientToServerMessage) => {
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      pushToast('Verbindung wird wiederhergestellt...', 'warning');
-      return false;
+  const switchToHttpMode = useCallback(() => {
+    transportRef.current = 'http';
+    setTransport('http');
+    setConnected(true);
+    setReconnecting(false);
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
     }
-    ws.send(JSON.stringify(msg));
-    return true;
-  }, [pushToast]);
+    if (pingTimerRef.current) {
+      window.clearInterval(pingTimerRef.current);
+      pingTimerRef.current = null;
+    }
+    if (wsRef.current) {
+      wsRef.current.onclose = null;
+      wsRef.current.onerror = null;
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+  }, []);
 
-  const connect = useCallback(() => {
-    if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+  const connectWebSocket = useCallback(() => {
+    if (
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN ||
+        wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    let wsUrl: string;
+    if (EXTERNAL_SERVER_URL) {
+      const parsed = new URL(EXTERNAL_SERVER_URL);
+      const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${wsProto}//${parsed.host}/ws`;
+    } else {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${protocol}//${window.location.host}/ws`;
+    }
+
+    let openedOnce = false;
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
+    const fallbackTimer = window.setTimeout(() => {
+      if (!openedOnce && ws.readyState !== WebSocket.OPEN) {
+        switchToHttpMode();
+      }
+    }, 2500);
+
     ws.onopen = () => {
+      openedOnce = true;
+      window.clearTimeout(fallbackTimer);
+      transportRef.current = 'ws';
+      setTransport('ws');
       setConnected(true);
       setReconnecting(false);
       reconnectAttemptRef.current = 0;
 
-      // Sync clock
       ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
 
-      // Rejoin active room automatically after brief drop
       if (activeRoomCodeRef.current) {
         ws.send(
           JSON.stringify({
             type: 'join_room',
             roomCode: activeRoomCodeRef.current,
-            playerName: playerNameRef.current || 'Taucher',
+            playerName: playerNameRef.current || 'Spieler',
             playerToken,
           })
         );
@@ -122,87 +196,188 @@ export function useGameSocket() {
           setServerOffsetMs(estimatedServerNow - Date.now());
           return;
         }
-
         if (msg.type === 'room_state') {
-          activeRoomCodeRef.current = msg.state.code;
-          setServerOffsetMs(msg.state.serverTime - Date.now());
-          setRoomState((prev) => {
-            if (prev?.phase !== msg.state.phase) {
-              if (msg.state.phase === 'PLAYING' && prev?.phase === 'COUNTDOWN') {
-                soundFX.playRoundStart();
-                setLastWordFeedback(null);
-              } else if (msg.state.phase === 'GAME_OVER') {
-                soundFX.playVictory();
-              } else if (msg.state.phase === 'LOBBY') {
-                setLastWordFeedback(null);
-              }
-            }
-            return msg.state;
-          });
+          applyRoomStateUpdate(msg.state);
           return;
         }
-
         if (msg.type === 'word_feedback') {
-          setLastWordFeedback(msg.result);
-          if (msg.result.accepted) {
-            if (msg.result.rarityTier === 'krillion') {
-              soundFX.playKrillion();
-            } else {
-              soundFX.playAccepted();
-            }
-          } else {
-            soundFX.playRejected();
-          }
+          applyWordFeedback(msg.result);
           return;
         }
-
         if (msg.type === 'player_event') {
           pushToast(msg.message, msg.kind);
           return;
         }
-
         if (msg.type === 'error') {
           pushToast(msg.message, 'error');
           return;
         }
-
         if (msg.type === 'kicked') {
           activeRoomCodeRef.current = null;
           setRoomState(null);
           pushToast(msg.reason, 'error');
         }
-      } catch {
-        // Ignore malformed messages
-      }
+      } catch {}
     };
 
     ws.onclose = () => {
-      setConnected(false);
+      window.clearTimeout(fallbackTimer);
       if (pingTimerRef.current) {
         window.clearInterval(pingTimerRef.current);
         pingTimerRef.current = null;
       }
+
+      // If WebSocket never opened at all (e.g. Vercel static/serverless host), fall back to HTTP!
+      if (!openedOnce) {
+        switchToHttpMode();
+        return;
+      }
+
+      setConnected(false);
       setReconnecting(true);
       const attempt = reconnectAttemptRef.current++;
       const delay = Math.min(6000, 600 * Math.pow(1.6, attempt));
       reconnectTimerRef.current = window.setTimeout(() => {
-        connect();
+        connectWebSocket();
       }, delay);
     };
-  }, [playerToken, pushToast]);
+  }, [applyRoomStateUpdate, applyWordFeedback, playerToken, pushToast, switchToHttpMode]);
 
+  // Detect backend capability on startup (/api/health)
   useEffect(() => {
-    connect();
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(apiUrl('/api/health'));
+        if (!res.ok) throw new Error('Health failed');
+        const data = (await res.json()) as { mode?: string };
+        if (cancelled) return;
+        if (data.mode === 'http-serverless') {
+          switchToHttpMode();
+        } else {
+          connectWebSocket();
+        }
+      } catch {
+        if (!cancelled) {
+          // Try WS anyway, will fall back to HTTP if WS fails
+          connectWebSocket();
+        }
+      }
+    })();
+
     return () => {
+      cancelled = true;
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       if (pingTimerRef.current) window.clearInterval(pingTimerRef.current);
-      wsRef.current?.close();
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.close();
+      }
     };
-  }, [connect]);
+  }, [connectWebSocket, switchToHttpMode]);
+
+  // Adaptive HTTP Polling when running in Serverless HTTP mode (e.g. Vercel)
+  useEffect(() => {
+    if (transport !== 'http' || !roomState?.code) return;
+
+    const intervalMs =
+      roomState.phase === 'PLAYING' || roomState.phase === 'COUNTDOWN' ? 450 : 1200;
+
+    const id = window.setInterval(async () => {
+      if (pollInFlightRef.current || !activeRoomCodeRef.current) return;
+      pollInFlightRef.current = true;
+      try {
+        const res = await fetch(
+          apiUrl(
+            `/api/game?code=${encodeURIComponent(activeRoomCodeRef.current)}&playerId=${encodeURIComponent(playerToken)}`
+          )
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          state?: RoomStatePayload;
+          kicked?: boolean;
+          reason?: string;
+        };
+        if (data.kicked) {
+          activeRoomCodeRef.current = null;
+          setRoomState(null);
+          pushToast(data.reason || 'Du bist nicht mehr im Raum.', 'error');
+          return;
+        }
+        if (data.state) {
+          applyRoomStateUpdate(data.state);
+        }
+      } catch {
+        // Ignore transient poll glitches
+      } finally {
+        pollInFlightRef.current = false;
+      }
+    }, intervalMs);
+
+    return () => window.clearInterval(id);
+  }, [transport, roomState?.code, roomState?.phase, playerToken, applyRoomStateUpdate, pushToast]);
+
+  const sendHttpAction = useCallback(
+    async (payload: Record<string, unknown>) => {
+      try {
+        const res = await fetch(apiUrl('/api/game'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...payload,
+            playerToken,
+            roomCode: payload.roomCode ?? activeRoomCodeRef.current ?? '',
+          }),
+        });
+        const data = (await res.json()) as {
+          state?: RoomStatePayload;
+          wordFeedback?: WordValidationResult;
+          error?: string;
+          left?: boolean;
+        };
+        if (data.left) {
+          activeRoomCodeRef.current = null;
+          setRoomState(null);
+          return;
+        }
+        if (data.error) {
+          pushToast(data.error, 'error');
+        }
+        if (data.wordFeedback) {
+          applyWordFeedback(data.wordFeedback);
+        }
+        if (data.state) {
+          applyRoomStateUpdate(data.state);
+        }
+      } catch {
+        pushToast('Server nicht erreichbar.', 'error');
+      }
+    },
+    [applyRoomStateUpdate, applyWordFeedback, playerToken, pushToast]
+  );
+
+  const sendMessage = useCallback(
+    (msg: ClientToServerMessage) => {
+      if (transportRef.current === 'http') {
+        void sendHttpAction(msg as unknown as Record<string, unknown>);
+        return true;
+      }
+
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        // Immediate fallback to HTTP if WS is momentarily unavailable
+        void sendHttpAction(msg as unknown as Record<string, unknown>);
+        return true;
+      }
+      ws.send(JSON.stringify(msg));
+      return true;
+    },
+    [sendHttpAction]
+  );
 
   const createRoom = useCallback(
     (name: string, settings?: Partial<RoomSettings>) => {
-      const cleanName = name.trim() || 'Taucher 1';
+      const cleanName = name.trim() || 'Spieler 1';
       setPlayerName(cleanName);
       setLastWordFeedback(null);
       return sendMessage({
@@ -219,10 +394,10 @@ export function useGameSocket() {
     (code: string, name: string) => {
       const cleanCode = code.trim().toUpperCase();
       if (!cleanCode) {
-        pushToast('Bitte gib einen Beitrittscode ein.', 'warning');
+        pushToast('Bitte Raumcode eingeben.', 'warning');
         return false;
       }
-      const cleanName = name.trim() || 'Taucher';
+      const cleanName = name.trim() || 'Spieler';
       setPlayerName(cleanName);
       setLastWordFeedback(null);
       return sendMessage({
@@ -236,22 +411,27 @@ export function useGameSocket() {
   );
 
   const leaveRoom = useCallback(() => {
+    const code = activeRoomCodeRef.current;
     activeRoomCodeRef.current = null;
-    sendMessage({ type: 'leave_room' });
+    if (transportRef.current === 'http' && code) {
+      void sendHttpAction({ type: 'leave_room', roomCode: code });
+    } else {
+      sendMessage({ type: 'leave_room' });
+    }
     setRoomState(null);
     setLastWordFeedback(null);
-    // Clean URL ?room param if present
     const url = new URL(window.location.href);
     if (url.searchParams.has('room')) {
       url.searchParams.delete('room');
       window.history.replaceState({}, '', url.toString());
     }
-  }, [sendMessage]);
+  }, [sendHttpAction, sendMessage]);
 
   return {
     playerToken,
     playerName,
     setPlayerName,
+    transport,
     connected,
     reconnecting,
     roomState,

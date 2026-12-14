@@ -14,7 +14,7 @@ import type {
   TurnWordEntry,
 } from '../src/shared/types.ts';
 import { DEFAULT_ROOM_SETTINGS } from '../src/shared/types.ts';
-import { recordMatchCompletion, recordWordAttemptStat } from './database.ts';
+import { recordMatchCompletionAsync, recordWordAttemptStatAsync } from './storage.ts';
 import {
   getCategoryLabel,
   getTierFromPoints,
@@ -751,7 +751,7 @@ export class RoomManager {
 
     const result = await validateWordForPrompt(clean, prompt, room.settings);
 
-    recordWordAttemptStat(
+    await recordWordAttemptStatAsync(
       player.id,
       player.name,
       result.accepted,
@@ -856,7 +856,7 @@ export class RoomManager {
     const winner = sorted[0];
 
     if (sorted.length > 0 && room.turnNumber > 0) {
-      recordMatchCompletion({
+      void recordMatchCompletionAsync({
         roomCode: room.code,
         difficulty: room.settings.difficulty,
         totalRounds: room.currentRound,
