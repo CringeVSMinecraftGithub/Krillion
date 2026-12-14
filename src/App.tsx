@@ -1,0 +1,429 @@
+import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import {
+  ArrowRight,
+  Compass,
+  Heart,
+  Lock,
+  Plus,
+  Users,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import { GameArena } from './components/GameArena.tsx';
+import {
+  LeaderboardView,
+  PublicRoomsView,
+  RulesView,
+  SpellcheckLabView,
+} from './components/PublicRoomsAndStats.tsx';
+import { useGameSocket } from './hooks/useGameSocket.ts';
+import { soundFX } from './utils/sound.ts';
+
+type ActiveTab = 'play' | 'public' | 'leaderboard' | 'spellcheck' | 'rules';
+
+const BACKDROP_URL = '/src/assets/images/abyss_ocean_backdrop_1797245063867.jpg';
+const EMBLEM_URL = '/src/assets/images/krill_diver_emblem_1797245067554.jpg';
+
+export default function App() {
+  const {
+    playerToken,
+    playerName,
+    setPlayerName,
+    connected,
+    reconnecting,
+    roomState,
+    lastWordFeedback,
+    toasts,
+    serverOffsetMs,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    sendMessage,
+    pushToast,
+  } = useGameSocket();
+
+  const [tab, setTab] = useState<ActiveTab>('play');
+  const [nameInput, setNameInput] = useState(playerName || '');
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [createPrivate, setCreatePrivate] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [emblemBroken, setEmblemBroken] = useState(false);
+  const [backdropBroken, setBackdropBroken] = useState(false);
+  const [inviteHandled, setInviteHandled] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    if (roomParam && !inviteHandled) {
+      const clean = roomParam.trim().toUpperCase().slice(0, 8);
+      setJoinCodeInput(clean);
+      setTab('play');
+      if (connected && playerName.trim() && !roomState) {
+        setInviteHandled(true);
+        joinRoom(clean, playerName.trim());
+      }
+    }
+  }, [connected, inviteHandled, joinRoom, playerName, roomState]);
+
+  const toggleSound = () => {
+    const next = !muted;
+    setMuted(next);
+    soundFX.muted = next;
+  };
+
+  const handleCreateRoom = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleanName = nameInput.trim() || 'Spieler 1';
+    setPlayerName(cleanName);
+    createRoom(cleanName, { isPublic: !createPrivate });
+  };
+
+  const handleJoinRoom = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = nameInput.trim() || 'Spieler';
+    setPlayerName(cleanName);
+    joinRoom(joinCodeInput, cleanName);
+  };
+
+  const handleJoinFromPublic = (code: string, preferredName: string) => {
+    const cleanName = nameInput.trim() || preferredName || 'Spieler';
+    setPlayerName(cleanName);
+    joinRoom(code, cleanName);
+    setTab('play');
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#050814] text-slate-100">
+      {/* Clean 3-Zone Top Bar */}
+      <header className="border-b border-slate-800/80 bg-[#050814]/90 sticky top-0 z-40 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => setTab('play')}
+            className="text-xl font-extrabold tracking-tight text-slate-50 whitespace-nowrap shrink-0 hover:text-[#00F5D4] transition-colors"
+          >
+            KrillTiefe
+          </button>
+
+          {!roomState && (
+            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">
+              {(
+                [
+                  { id: 'play', label: 'Spielen' },
+                  { id: 'public', label: 'Räume' },
+                  { id: 'leaderboard', label: 'Rekorde' },
+                  { id: 'spellcheck', label: 'Wörtertest' },
+                  { id: 'rules', label: 'Regeln' },
+                ] as { id: ActiveTab; label: string }[]
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-100 ${
+                    tab === item.id ? 'text-[#00F5D4] underline underline-offset-8' : ''
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+          )}
+
+          <div className="flex items-center shrink-0">
+            {roomState ? (
+              <button
+                type="button"
+                onClick={toggleSound}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition-colors whitespace-nowrap shrink-0"
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-slate-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-[#00F5D4]" />
+                )}
+                <span>{muted ? 'Stumm' : 'Ton'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('play');
+                  handleCreateRoom();
+                }}
+                className="px-4 py-2 rounded-xl bg-[#00F5D4] hover:bg-cyan-300 text-slate-950 font-extrabold text-xs transition-colors whitespace-nowrap shrink-0"
+              >
+                Neuer Raum
+              </button>
+            )}
+          </div>
+        </div>
+
+        {!roomState && (
+          <div className="md:hidden flex items-center gap-4 px-4 pb-2.5 overflow-x-auto text-xs font-medium text-slate-400 border-t border-slate-800/60 pt-2">
+            {(
+              [
+                { id: 'play', label: 'Spielen' },
+                { id: 'public', label: 'Räume' },
+                { id: 'leaderboard', label: 'Rekorde' },
+                { id: 'spellcheck', label: 'Wörtertest' },
+                { id: 'rules', label: 'Regeln' },
+              ] as { id: ActiveTab; label: string }[]
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`whitespace-nowrap shrink-0 ${
+                  tab === item.id ? 'text-[#00F5D4] font-bold' : 'text-slate-400'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+
+      {reconnecting && (
+        <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-xs py-2 px-4 text-center">
+          Verbinde neu...
+        </div>
+      )}
+
+      {toasts.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full px-4 sm:px-0 pointer-events-none">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`pointer-events-auto rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg backdrop-blur-sm ${
+                t.kind === 'error'
+                  ? 'bg-rose-950/95 border-[#FF2A85]/50 text-rose-100'
+                  : t.kind === 'warning'
+                    ? 'bg-amber-950/95 border-amber-500/50 text-amber-100'
+                    : t.kind === 'success'
+                      ? 'bg-teal-950/95 border-[#00F5D4]/50 text-teal-100'
+                      : 'bg-[#0B1022]/95 border-slate-700 text-slate-100'
+              }`}
+            >
+              {t.message}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <main className="flex-1 px-4 sm:px-6 py-6 sm:py-8">
+        {roomState ? (
+          <GameArena
+            room={roomState}
+            serverOffsetMs={serverOffsetMs}
+            lastWordFeedback={lastWordFeedback}
+            onSendMessage={sendMessage}
+            onUpdateName={setPlayerName}
+            onLeaveRoom={leaveRoom}
+            onNotify={pushToast}
+          />
+        ) : tab === 'public' ? (
+          <PublicRoomsView
+            playerName={nameInput || playerName}
+            onJoinRoom={handleJoinFromPublic}
+          />
+        ) : tab === 'leaderboard' ? (
+          <LeaderboardView playerToken={playerToken} />
+        ) : tab === 'spellcheck' ? (
+          <SpellcheckLabView />
+        ) : tab === 'rules' ? (
+          <RulesView />
+        ) : (
+          <div className="max-w-5xl mx-auto w-full flex flex-col gap-7">
+            {/* Compact Neon Hero Arena */}
+            <motion.section
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35 }}
+              className="relative rounded-3xl overflow-hidden border border-cyan-500/20 bg-[#0B1022]"
+            >
+              {!backdropBroken && (
+                <img
+                  src={BACKDROP_URL}
+                  alt="Tiefsee"
+                  referrerPolicy="no-referrer"
+                  onError={() => setBackdropBroken(true)}
+                  className="absolute inset-0 w-full h-full object-cover opacity-40 pointer-events-none"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#050814] via-[#050814]/80 to-[#050814]/45 pointer-events-none" />
+
+              <div className="relative z-10 p-6 sm:p-10 flex flex-col gap-7">
+                <div className="flex items-center gap-4">
+                  <motion.div
+                    whileHover={{ rotate: 6, scale: 1.05 }}
+                    className="w-16 h-16 rounded-2xl overflow-hidden border border-[#00F5D4]/40 neon-card-cyan bg-[#070B18] shrink-0 flex items-center justify-center"
+                  >
+                    {!emblemBroken ? (
+                      <img
+                        src={EMBLEM_URL}
+                        alt="KrillTiefe"
+                        referrerPolicy="no-referrer"
+                        onError={() => setEmblemBroken(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Compass className="w-8 h-8 text-[#00F5D4]" />
+                    )}
+                  </motion.div>
+
+                  <div>
+                    <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-50 text-balance">
+                      Denk schnell. Schreib selten.
+                    </h1>
+                    <p className="text-sm text-slate-300 mt-1">
+                      Abwechselnd gegen die Uhr · 2–12 Spieler
+                    </p>
+                  </div>
+                </div>
+
+                {joinCodeInput && (
+                  <div className="rounded-2xl bg-[#00F5D4]/10 border border-[#00F5D4]/40 p-3.5 flex items-center justify-between gap-3">
+                    <span className="text-sm font-semibold text-cyan-100">
+                      Einladung: <strong className="font-mono text-[#00F5D4]">{joinCodeInput}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => joinRoom(joinCodeInput, nameInput.trim() || 'Spieler')}
+                      className="px-4 py-2 rounded-xl bg-[#00F5D4] text-slate-950 font-extrabold text-xs"
+                    >
+                      Beitreten
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Create Card */}
+                  <form
+                    onSubmit={handleCreateRoom}
+                    className="bg-[#0B1022]/90 border border-cyan-500/25 rounded-2xl p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="flex flex-col gap-3.5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-lg font-bold text-slate-50">Raum erstellen</h2>
+                        <Plus className="w-4 h-4 text-[#00F5D4]" />
+                      </div>
+
+                      <input
+                        type="text"
+                        maxLength={22}
+                        value={nameInput}
+                        onChange={(e) => setNameInput(e.target.value)}
+                        placeholder="Dein Name..."
+                        className="w-full rounded-xl bg-[#070B18] border border-slate-700 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#00F5D4]"
+                      />
+
+                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#070B18] rounded-xl border border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setCreatePrivate(true)}
+                          className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                            createPrivate
+                              ? 'bg-[#00F5D4]/20 text-[#00F5D4]'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Privat</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCreatePrivate(false)}
+                          className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                            !createPrivate
+                              ? 'bg-[#00F5D4]/20 text-[#00F5D4]'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>Öffentlich</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <motion.button
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.98 }}
+                      type="submit"
+                      disabled={!connected}
+                      className="w-full py-3 rounded-xl bg-gradient-to-r from-[#00F5D4] to-cyan-400 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20"
+                    >
+                      <span>Lobby starten</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </motion.button>
+                  </form>
+
+                  {/* Join Card */}
+                  <form
+                    onSubmit={handleJoinRoom}
+                    className="bg-[#0B1022]/90 border border-pink-500/25 rounded-2xl p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="flex flex-col gap-3.5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-lg font-bold text-slate-50">Mit Code beitreten</h2>
+                        <Zap className="w-4 h-4 text-[#FF2A85]" />
+                      </div>
+
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={joinCodeInput}
+                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                        placeholder="Raumcode (z. B. KRL742)"
+                        className="w-full rounded-xl bg-[#070B18] border border-slate-700 px-3.5 py-2.5 text-base font-mono tracking-widest uppercase text-[#00F5D4] placeholder:text-slate-500 placeholder:tracking-normal placeholder:normal-case placeholder:font-sans focus:outline-none focus:border-[#FF2A85]"
+                      />
+                    </div>
+
+                    <motion.button
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.98 }}
+                      type="submit"
+                      disabled={!connected || !joinCodeInput.trim()}
+                      className="w-full py-3 rounded-xl bg-[#FF2A85] hover:bg-pink-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-extrabold text-sm flex items-center justify-center gap-2"
+                    >
+                      <span>Beitreten</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </motion.button>
+                  </form>
+                </div>
+              </div>
+            </motion.section>
+
+            {/* Compact 3-Icon Quick Mechanics */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
+                <Zap className="w-5 h-5 text-[#00F5D4] shrink-0" />
+                <div>
+                  <div className="text-sm font-bold text-slate-100">Abwechselnd</div>
+                  <div className="text-xs text-slate-400">5–10s Zeit pro Zug, Enter-Weitertippen</div>
+                </div>
+              </div>
+              <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
+                <Heart className="w-5 h-5 text-[#FF2A85] shrink-0" />
+                <div>
+                  <div className="text-sm font-bold text-slate-100">Leben verteidigen</div>
+                  <div className="text-xs text-slate-400">Kein gültiges Wort = -1 ❤️</div>
+                </div>
+              </div>
+              <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
+                <Compass className="w-5 h-5 text-amber-300 shrink-0" />
+                <div>
+                  <div className="text-sm font-bold text-slate-100">Seltene Wörter</div>
+                  <div className="text-xs text-slate-400">Mehr Tiefe für echte Komposita</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

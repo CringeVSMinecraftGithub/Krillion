@@ -1,0 +1,6 @@
+{
+  "name": "KrillTiefe",
+  "description": "Deutsches Echtzeit-Multiplayer-Wortspiel nach dem Vorbild von Krillion.io mit intelligenter Rechtschreibprüfung, privaten Lobbys und Tiefsee-Rangliste.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
