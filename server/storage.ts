@@ -8,41 +8,179 @@ import type {
   SavedPresetRecord,
 } from '../src/shared/types.ts';
 
-// Helper to detect Vercel / serverless environment
-const IS_SERVERLESS = Boolean(
-  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION
-);
-
-// Upstash Redis / Vercel KV REST configuration (supports both naming conventions)
-const KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
-const KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
-const HAS_KV = Boolean(KV_URL && KV_TOKEN);
-
-async function kvCommand<T = unknown>(args: (string | number)[]): Promise<T | null> {
-  if (!HAS_KV) return null;
-  try {
-    const res = await fetch(KV_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${KV_TOKEN}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(args),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { result?: T };
-    return data.result ?? null;
-  } catch {
-    return null;
+export class StorageUnavailableError extends Error {
+  constructor(message = 'Speicher vorübergehend nicht erreichbar.') {
+    super(message);
+    this.name = 'StorageUnavailableError';
   }
 }
 
-// Local SQLite lazy handle (only used on persistent Node servers, NEVER on Vercel)
+function isServerlessEnv(): boolean {
+  return Boolean(
+    process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION
+  );
+}
+
+function getKvRestConfig(): { url: string; token: string } | null {
+  const url = (
+    process.env.KV_REST_API_URL ||
+    process.env.UPSTASH_REDIS_REST_URL ||
+    ''
+  ).trim();
+  const token = (
+    process.env.KV_REST_API_TOKEN ||
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    ''
+  ).trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+function getRedisUrl(): string | null {
+  const url = (process.env.REDIS_URL || process.env.KV_URL || '').trim();
+  return url ? url : null;
+}
+
+const ROOM_TTL_SEC = 60 * 60 * 6; // 6 hours
+
+// Atomic compare-and-swap Lua script shared by Upstash REST & standard Redis
+const CAS_ROOM_LUA = `
+local exists = redis.call('EXISTS', KEYS[1])
+local exp = tonumber(ARGV[1])
+if exists == 0 then
+  if exp ~= -1 then return 0 end
+else
+  if exp == -1 then return 0 end
+  local cur = tonumber(redis.call('GET', KEYS[2]) or '-1')
+  if cur ~= -1 and cur ~= exp then return 0 end
+end
+redis.call('SET', KEYS[1], ARGV[3], 'EX', tonumber(ARGV[4]))
+redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[4]))
+redis.call('SADD', KEYS[3], ARGV[5])
+return 1
+`;
+
+// ==================== 1. UPSTASH / VERCEL KV REST ====================
+async function kvRestCommand<T = unknown>(args: (string | number)[]): Promise<T | null> {
+  const cfg = getKvRestConfig();
+  if (!cfg) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(args),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new StorageUnavailableError(`KV HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as { result?: T; error?: string };
+    if (data.error) {
+      throw new StorageUnavailableError(data.error);
+    }
+    return data.result ?? null;
+  } catch (err) {
+    if (err instanceof StorageUnavailableError) throw err;
+    throw new StorageUnavailableError('KV-Verbindung unterbrochen.');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// ==================== 2. STANDARD REDIS (REDIS_URL via ioredis) ====================
+interface RedisLikeClient {
+  get(key: string): Promise<string | null>;
+  mget(...keys: string[]): Promise<Array<string | null>>;
+  set(key: string, value: string, mode?: string, duration?: number): Promise<unknown>;
+  del(...keys: string[]): Promise<number>;
+  sadd(key: string, ...members: string[]): Promise<number>;
+  srem(key: string, ...members: string[]): Promise<number>;
+  smembers(key: string): Promise<string[]>;
+  hget(key: string, field: string): Promise<string | null>;
+  hset(key: string, field: string, value: string): Promise<number>;
+  hdel(key: string, ...fields: string[]): Promise<number>;
+  hvals(key: string): Promise<string[]>;
+  lpush(key: string, ...values: string[]): Promise<number>;
+  ltrim(key: string, start: number, stop: number): Promise<unknown>;
+  lrange(key: string, start: number, stop: number): Promise<string[]>;
+  eval(script: string, numkeys: number, ...args: (string | number)[]): Promise<unknown>;
+  on?(event: string, listener: (...args: unknown[]) => void): void;
+  status?: string;
+  connect?(): Promise<void>;
+}
+
+let redisClientPromise: Promise<RedisLikeClient> | null = null;
+let redisClientUrl = '';
+
+async function getRedisClient(): Promise<RedisLikeClient | null> {
+  const url = getRedisUrl();
+  if (!url) return null;
+  if (!redisClientPromise || redisClientUrl !== url) {
+    redisClientUrl = url;
+    redisClientPromise = (async () => {
+      try {
+        // Literal import allows Vercel NFT to trace pure-JS ioredis when REDIS_URL is used
+        const mod = (await import('ioredis')) as unknown as {
+          default?: new (u: string, opts: Record<string, unknown>) => RedisLikeClient;
+        };
+        const RedisCtor = mod.default;
+        if (!RedisCtor) {
+          throw new StorageUnavailableError('ioredis konnte nicht geladen werden.');
+        }
+        const client = new RedisCtor(url, {
+          lazyConnect: true,
+          maxRetriesPerRequest: 2,
+          enableReadyCheck: false,
+          connectTimeout: 4000,
+          commandTimeout: 5000,
+          tls: url.startsWith('rediss://') ? { rejectUnauthorized: false } : undefined,
+        });
+        client.on?.('error', () => {
+          // Handled per-command via StorageUnavailableError
+        });
+        if (client.connect && client.status === 'wait') {
+          await client.connect();
+        }
+        return client;
+      } catch (err) {
+        redisClientPromise = null;
+        if (err instanceof StorageUnavailableError) throw err;
+        throw new StorageUnavailableError('Redis-Verbindung fehlgeschlagen.');
+      }
+    })();
+  }
+  return redisClientPromise;
+}
+
+async function runRedis<T>(fn: (client: RedisLikeClient) => Promise<T>): Promise<T> {
+  let client = await getRedisClient();
+  if (client?.status === 'end') {
+    redisClientPromise = null;
+    client = await getRedisClient();
+  }
+  if (!client) throw new StorageUnavailableError('Kein Redis konfiguriert.');
+  try {
+    return await fn(client);
+  } catch (err) {
+    if (client.status === 'end') {
+      redisClientPromise = null;
+    }
+    if (err instanceof StorageUnavailableError) throw err;
+    throw new StorageUnavailableError('Redis-Abfrage fehlgeschlagen.');
+  }
+}
+
+// ==================== 3. LOCAL SQLITE (persistent Node only) ====================
 type SqliteDb = {
   prepare: (sql: string) => {
     get: (...args: unknown[]) => unknown;
     all: (...args: unknown[]) => unknown[];
-    run: (...args: unknown[]) => { lastInsertRowid?: number | bigint };
+    run: (...args: unknown[]) => { lastInsertRowid?: number | bigint; changes?: number };
   };
   exec: (sql: string) => void;
   pragma: (sql: string) => void;
@@ -52,17 +190,21 @@ type SqliteDb = {
 let sqlitePromise: Promise<SqliteDb | null> | null = null;
 
 async function getSqliteDb(): Promise<SqliteDb | null> {
-  if (IS_SERVERLESS) return null;
+  if (isServerlessEnv()) return null;
   if (!sqlitePromise) {
     sqlitePromise = (async () => {
       try {
-        const mod = await import('better-sqlite3');
+        // Dynamic name prevents static serverless bundlers from pulling native binary
+        const modName = 'better-sqlite3';
+        const mod = (await import(/* @vite-ignore */ modName)) as {
+          default: new (filename: string) => unknown;
+        };
         const Database = mod.default;
         const dataDir = path.resolve(process.cwd(), 'data');
         if (!fs.existsSync(dataDir)) {
           fs.mkdirSync(dataDir, { recursive: true });
         }
-        const db = new Database(path.join(dataDir, 'krilltiefe.db')) as unknown as SqliteDb;
+        const db = new Database(path.join(dataDir, 'krilltiefe.db')) as SqliteDb;
         db.pragma('journal_mode = WAL');
         db.exec(`
           CREATE TABLE IF NOT EXISTS player_stats (
@@ -103,9 +245,16 @@ async function getSqliteDb(): Promise<SqliteDb | null> {
           CREATE TABLE IF NOT EXISTS rooms (
             code TEXT PRIMARY KEY,
             state_json TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 1,
             updated_at INTEGER NOT NULL
           );
         `);
+        // Safe migration for pre-existing rooms table without version column
+        try {
+          db.exec('ALTER TABLE rooms ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+        } catch {
+          // Column already exists
+        }
         return db;
       } catch {
         return null;
@@ -115,9 +264,10 @@ async function getSqliteDb(): Promise<SqliteDb | null> {
   return sqlitePromise;
 }
 
-// In-memory / /tmp JSON fallback for serverless without KV
+// ==================== 4. ATOMIC /tmp JSON FALLBACK ====================
 interface FallbackStoreData {
   rooms: Record<string, string>;
+  roomVersions?: Record<string, number>;
   stats: Record<string, PlayerStatsRecord>;
   matches: MatchHistoryRecord[];
   presets: SavedPresetRecord[];
@@ -125,87 +275,266 @@ interface FallbackStoreData {
 }
 
 const TMP_STORE_FILE = '/tmp/krilltiefe_store.json';
-let memoryStore: FallbackStoreData | null = null;
 
 function loadFallbackStore(): FallbackStoreData {
-  if (memoryStore) return memoryStore;
   try {
     if (fs.existsSync(TMP_STORE_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(TMP_STORE_FILE, 'utf8')) as FallbackStoreData;
-      memoryStore = parsed;
-      return memoryStore;
+      if (parsed && typeof parsed === 'object') {
+        return {
+          rooms: parsed.rooms ?? {},
+          roomVersions: parsed.roomVersions ?? {},
+          stats: parsed.stats ?? {},
+          matches: Array.isArray(parsed.matches) ? parsed.matches : [],
+          presets: Array.isArray(parsed.presets) ? parsed.presets : [],
+          nextId: Number(parsed.nextId) || 1,
+        };
+      }
     }
-  } catch {}
-  memoryStore = { rooms: {}, stats: {}, matches: [], presets: [], nextId: 1 };
-  return memoryStore;
+  } catch {
+    // Corrupted partial write — start clean
+  }
+  return { rooms: {}, roomVersions: {}, stats: {}, matches: [], presets: [], nextId: 1 };
 }
 
 function saveFallbackStore(data: FallbackStoreData): void {
-  memoryStore = data;
   try {
-    fs.writeFileSync(TMP_STORE_FILE, JSON.stringify(data), 'utf8');
-  } catch {}
+    const tmpPath = `${TMP_STORE_FILE}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(data), 'utf8');
+    fs.renameSync(tmpPath, TMP_STORE_FILE);
+  } catch {
+    // Ignore read-only /tmp edge cases
+  }
 }
 
-// ==================== ROOM PERSISTENCE (SQLite / KV / /tmp fallback) ====================
-const ROOM_TTL_SEC = 60 * 60 * 6; // 6 hours
+// ==================== ROOM PERSISTENCE ====================
+function extractVersionFromJson(json: string, fallback = 1): number {
+  try {
+    const parsed = JSON.parse(json) as { version?: unknown };
+    const v = Number(parsed?.version);
+    if (Number.isFinite(v) && v >= 1) return Math.floor(v);
+  } catch {}
+  return fallback;
+}
 
-export async function saveRoomStateJson(code: string, json: string): Promise<void> {
-  if (HAS_KV) {
-    await kvCommand(['SET', `kt:room:${code}`, json, 'EX', ROOM_TTL_SEC]);
-    await kvCommand(['SADD', 'kt:rooms:index', code]);
+export async function saveRoomStateJson(
+  code: string,
+  json: string,
+  explicitVersion?: number
+): Promise<void> {
+  const ver = explicitVersion ?? extractVersionFromJson(json, 1);
+
+  if (getKvRestConfig()) {
+    await kvRestCommand(['SET', `kt:room:${code}`, json, 'EX', ROOM_TTL_SEC]);
+    await kvRestCommand(['SET', `kt:roomver:${code}`, String(ver), 'EX', ROOM_TTL_SEC]);
+    await kvRestCommand(['SADD', 'kt:rooms:index', code]);
     return;
   }
+
+  if (getRedisUrl()) {
+    await runRedis(async (client) => {
+      await client.set(`kt:room:${code}`, json, 'EX', ROOM_TTL_SEC);
+      await client.set(`kt:roomver:${code}`, String(ver), 'EX', ROOM_TTL_SEC);
+      await client.sadd('kt:rooms:index', code);
+    });
+    return;
+  }
+
   const db = await getSqliteDb();
   if (db) {
     db.prepare(
-      `INSERT INTO rooms (code, state_json, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(code) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`
-    ).run(code, json, Date.now());
+      `INSERT INTO rooms (code, state_json, version, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(code) DO UPDATE SET state_json = excluded.state_json, version = excluded.version, updated_at = excluded.updated_at`
+    ).run(code, json, ver, Date.now());
     return;
   }
+
   const store = loadFallbackStore();
   store.rooms[code] = json;
+  store.roomVersions = store.roomVersions ?? {};
+  store.roomVersions[code] = ver;
   saveFallbackStore(store);
 }
 
-export async function loadRoomStateJson(code: string): Promise<string | null> {
-  if (HAS_KV) {
-    return await kvCommand<string>(['GET', `kt:room:${code}`]);
+/**
+ * Atomic compare-and-swap room save.
+ * Pass expectedVersion = -1 to create a brand new room only if absent.
+ * Returns true if the write succeeded, false on version conflict (caller should reload and retry).
+ */
+export async function compareAndSwapRoomStateJson(
+  code: string,
+  expectedVersion: number,
+  nextVersion: number,
+  json: string
+): Promise<boolean> {
+  if (getKvRestConfig()) {
+    const res = await kvRestCommand<number>([
+      'EVAL',
+      CAS_ROOM_LUA,
+      3,
+      `kt:room:${code}`,
+      `kt:roomver:${code}`,
+      'kt:rooms:index',
+      expectedVersion,
+      nextVersion,
+      json,
+      ROOM_TTL_SEC,
+      code,
+    ]);
+    return Number(res) === 1;
   }
+
+  if (getRedisUrl()) {
+    return await runRedis(async (client) => {
+      const res = await client.eval(
+        CAS_ROOM_LUA,
+        3,
+        `kt:room:${code}`,
+        `kt:roomver:${code}`,
+        'kt:rooms:index',
+        expectedVersion,
+        nextVersion,
+        json,
+        ROOM_TTL_SEC,
+        code
+      );
+      return Number(res) === 1;
+    });
+  }
+
+  const db = await getSqliteDb();
+  if (db) {
+    const tx = db.transaction(() => {
+      const existing = db
+        .prepare('SELECT version FROM rooms WHERE code = ?')
+        .get(code) as { version?: number } | undefined;
+      if (!existing) {
+        if (expectedVersion !== -1) return false;
+        db.prepare(
+          'INSERT INTO rooms (code, state_json, version, updated_at) VALUES (?, ?, ?, ?)'
+        ).run(code, json, nextVersion, Date.now());
+        return true;
+      }
+      const cur = Number(existing.version ?? 1);
+      if (cur !== expectedVersion) return false;
+      const r = db
+        .prepare('UPDATE rooms SET state_json = ?, version = ?, updated_at = ? WHERE code = ? AND version = ?')
+        .run(json, nextVersion, Date.now(), code, expectedVersion);
+      return (r.changes ?? 0) === 1;
+    });
+    return tx();
+  }
+
+  const store = loadFallbackStore();
+  store.roomVersions = store.roomVersions ?? {};
+  const exists = Object.prototype.hasOwnProperty.call(store.rooms, code);
+  if (!exists) {
+    if (expectedVersion !== -1) return false;
+  } else {
+    const cur = store.roomVersions[code] ?? extractVersionFromJson(store.rooms[code], 1);
+    if (cur !== expectedVersion) return false;
+  }
+  store.rooms[code] = json;
+  store.roomVersions[code] = nextVersion;
+  saveFallbackStore(store);
+  return true;
+}
+
+export async function loadRoomStateWithVersion(
+  code: string
+): Promise<{ json: string; version: number } | null> {
+  if (getKvRestConfig()) {
+    const pair = await kvRestCommand<Array<string | null>>([
+      'MGET',
+      `kt:room:${code}`,
+      `kt:roomver:${code}`,
+    ]);
+    const raw = Array.isArray(pair) ? pair[0] : null;
+    if (!raw) return null;
+    const rawVer = Array.isArray(pair) ? Number(pair[1]) : NaN;
+    const version = Number.isFinite(rawVer) && rawVer >= 1
+      ? Math.floor(rawVer)
+      : extractVersionFromJson(raw, 1);
+    return { json: raw, version };
+  }
+
+  if (getRedisUrl()) {
+    return await runRedis(async (client) => {
+      const [raw, rawVer] = await client.mget(`kt:room:${code}`, `kt:roomver:${code}`);
+      if (!raw) return null;
+      const parsedVer = Number(rawVer);
+      const version = Number.isFinite(parsedVer) && parsedVer >= 1
+        ? Math.floor(parsedVer)
+        : extractVersionFromJson(raw, 1);
+      return { json: raw, version };
+    });
+  }
+
   const db = await getSqliteDb();
   if (db) {
     const row = db
-      .prepare('SELECT state_json FROM rooms WHERE code = ?')
-      .get(code) as { state_json?: string } | undefined;
-    return row?.state_json ?? null;
+      .prepare('SELECT state_json, version FROM rooms WHERE code = ?')
+      .get(code) as { state_json?: string; version?: number } | undefined;
+    if (!row?.state_json) return null;
+    return {
+      json: row.state_json,
+      version: Number(row.version ?? 1),
+    };
   }
+
   const store = loadFallbackStore();
-  return store.rooms[code] ?? null;
+  const raw = store.rooms[code];
+  if (!raw) return null;
+  const version = store.roomVersions?.[code] ?? extractVersionFromJson(raw, 1);
+  return { json: raw, version };
+}
+
+export async function loadRoomStateJson(code: string): Promise<string | null> {
+  const loaded = await loadRoomStateWithVersion(code);
+  return loaded ? loaded.json : null;
 }
 
 export async function deleteRoomStateJson(code: string): Promise<void> {
-  if (HAS_KV) {
-    await kvCommand(['DEL', `kt:room:${code}`]);
-    await kvCommand(['SREM', 'kt:rooms:index', code]);
+  if (getKvRestConfig()) {
+    await kvRestCommand(['DEL', `kt:room:${code}`, `kt:roomver:${code}`]);
+    await kvRestCommand(['SREM', 'kt:rooms:index', code]);
     return;
   }
+
+  if (getRedisUrl()) {
+    await runRedis(async (client) => {
+      await client.del(`kt:room:${code}`, `kt:roomver:${code}`);
+      await client.srem('kt:rooms:index', code);
+    });
+    return;
+  }
+
   const db = await getSqliteDb();
   if (db) {
     db.prepare('DELETE FROM rooms WHERE code = ?').run(code);
     return;
   }
+
   const store = loadFallbackStore();
   delete store.rooms[code];
+  if (store.roomVersions) delete store.roomVersions[code];
   saveFallbackStore(store);
 }
 
 export async function listStoredRoomCodes(): Promise<string[]> {
-  if (HAS_KV) {
-    const res = await kvCommand<string[]>(['SMEMBERS', 'kt:rooms:index']);
+  if (getKvRestConfig()) {
+    const res = await kvRestCommand<string[]>(['SMEMBERS', 'kt:rooms:index']);
     return Array.isArray(res) ? res : [];
   }
+
+  if (getRedisUrl()) {
+    return await runRedis(async (client) => {
+      const res = await client.smembers('kt:rooms:index');
+      return Array.isArray(res) ? res : [];
+    });
+  }
+
   const db = await getSqliteDb();
   if (db) {
     const cutoff = Date.now() - ROOM_TTL_SEC * 1000;
@@ -214,6 +543,7 @@ export async function listStoredRoomCodes(): Promise<string[]> {
       .all(cutoff) as Array<{ code: string }>;
     return rows.map((r) => r.code);
   }
+
   const store = loadFallbackStore();
   return Object.keys(store.rooms);
 }
@@ -227,89 +557,95 @@ export async function recordWordAttemptStatAsync(
   points: number,
   isKrillion: boolean
 ): Promise<void> {
-  const now = new Date().toISOString();
-  const db = await getSqliteDb();
-  if (db) {
-    const existing = db
-      .prepare('SELECT * FROM player_stats WHERE player_key = ?')
-      .get(playerKey) as Record<string, unknown> | undefined;
-    if (!existing) {
+  try {
+    const now = new Date().toISOString();
+    const db = await getSqliteDb();
+    if (db) {
+      const existing = db
+        .prepare('SELECT * FROM player_stats WHERE player_key = ?')
+        .get(playerKey) as Record<string, unknown> | undefined;
+      if (!existing) {
+        db.prepare(
+          `INSERT INTO player_stats (
+            player_key, player_name, correct_words, wrong_attempts,
+            best_single_word, best_single_word_points, krillion_hits, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          playerKey,
+          playerName,
+          accepted ? 1 : 0,
+          accepted ? 0 : 1,
+          accepted ? word : '',
+          accepted ? points : 0,
+          accepted && isKrillion ? 1 : 0,
+          now
+        );
+        return;
+      }
+      const prevBestPts = Number(existing.best_single_word_points || 0);
+      const newBestWord =
+        accepted && points >= prevBestPts ? word : String(existing.best_single_word || '');
+      const newBestPts = accepted && points >= prevBestPts ? points : prevBestPts;
       db.prepare(
-        `INSERT INTO player_stats (
-          player_key, player_name, correct_words, wrong_attempts,
-          best_single_word, best_single_word_points, krillion_hits, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `UPDATE player_stats
+         SET player_name = ?,
+             correct_words = correct_words + ?,
+             wrong_attempts = wrong_attempts + ?,
+             best_single_word = ?,
+             best_single_word_points = ?,
+             krillion_hits = krillion_hits + ?,
+             updated_at = ?
+         WHERE player_key = ?`
       ).run(
-        playerKey,
         playerName,
         accepted ? 1 : 0,
         accepted ? 0 : 1,
-        accepted ? word : '',
-        accepted ? points : 0,
+        newBestWord,
+        newBestPts,
         accepted && isKrillion ? 1 : 0,
-        now
+        now,
+        playerKey
       );
       return;
     }
-    const prevBestPts = Number(existing.best_single_word_points || 0);
-    const newBestWord = accepted && points >= prevBestPts ? word : String(existing.best_single_word || '');
-    const newBestPts = accepted && points >= prevBestPts ? points : prevBestPts;
-    db.prepare(
-      `UPDATE player_stats
-       SET player_name = ?,
-           correct_words = correct_words + ?,
-           wrong_attempts = wrong_attempts + ?,
-           best_single_word = ?,
-           best_single_word_points = ?,
-           krillion_hits = krillion_hits + ?,
-           updated_at = ?
-       WHERE player_key = ?`
-    ).run(
+
+    const current = await getPlayerStatsAsync(playerKey);
+    const updated: PlayerStatsRecord = current ?? {
+      playerKey,
       playerName,
-      accepted ? 1 : 0,
-      accepted ? 0 : 1,
-      newBestWord,
-      newBestPts,
-      accepted && isKrillion ? 1 : 0,
-      now,
-      playerKey
-    );
-    return;
-  }
+      gamesPlayed: 0,
+      gamesWon: 0,
+      totalScore: 0,
+      totalDepthMeters: 0,
+      bestMatchScore: 0,
+      bestSingleWord: '',
+      bestSingleWordPoints: 0,
+      correctWords: 0,
+      wrongAttempts: 0,
+      krillionHits: 0,
+      updatedAt: now,
+    };
+    updated.playerName = playerName;
+    updated.correctWords += accepted ? 1 : 0;
+    updated.wrongAttempts += accepted ? 0 : 1;
+    if (accepted && points >= updated.bestSingleWordPoints) {
+      updated.bestSingleWord = word;
+      updated.bestSingleWordPoints = points;
+    }
+    if (accepted && isKrillion) updated.krillionHits += 1;
+    updated.updatedAt = now;
 
-  // KV or Fallback
-  const current = await getPlayerStatsAsync(playerKey);
-  const updated: PlayerStatsRecord = current ?? {
-    playerKey,
-    playerName,
-    gamesPlayed: 0,
-    gamesWon: 0,
-    totalScore: 0,
-    totalDepthMeters: 0,
-    bestMatchScore: 0,
-    bestSingleWord: '',
-    bestSingleWordPoints: 0,
-    correctWords: 0,
-    wrongAttempts: 0,
-    krillionHits: 0,
-    updatedAt: now,
-  };
-  updated.playerName = playerName;
-  updated.correctWords += accepted ? 1 : 0;
-  updated.wrongAttempts += accepted ? 0 : 1;
-  if (accepted && points >= updated.bestSingleWordPoints) {
-    updated.bestSingleWord = word;
-    updated.bestSingleWordPoints = points;
-  }
-  if (accepted && isKrillion) updated.krillionHits += 1;
-  updated.updatedAt = now;
-
-  if (HAS_KV) {
-    await kvCommand(['HSET', 'kt:stats', playerKey, JSON.stringify(updated)]);
-  } else {
-    const store = loadFallbackStore();
-    store.stats[playerKey] = updated;
-    saveFallbackStore(store);
+    if (getKvRestConfig()) {
+      await kvRestCommand(['HSET', 'kt:stats', playerKey, JSON.stringify(updated)]);
+    } else if (getRedisUrl()) {
+      await runRedis((c) => c.hset('kt:stats', playerKey, JSON.stringify(updated)));
+    } else {
+      const store = loadFallbackStore();
+      store.stats[playerKey] = updated;
+      saveFallbackStore(store);
+    }
+  } catch {
+    // Stats persistence must never break active gameplay
   }
 }
 
@@ -325,130 +661,141 @@ export async function recordMatchCompletionAsync(params: {
     isWinner: boolean;
   }>;
 }): Promise<void> {
-  const now = new Date().toISOString();
-  const db = await getSqliteDb();
-  if (db) {
-    const tx = db.transaction(() => {
-      for (const p of params.players) {
-        const existing = db
-          .prepare('SELECT * FROM player_stats WHERE player_key = ?')
-          .get(p.playerKey) as Record<string, unknown> | undefined;
-        if (!existing) {
+  try {
+    const now = new Date().toISOString();
+    const db = await getSqliteDb();
+    if (db) {
+      const tx = db.transaction(() => {
+        for (const p of params.players) {
+          const existing = db
+            .prepare('SELECT * FROM player_stats WHERE player_key = ?')
+            .get(p.playerKey) as Record<string, unknown> | undefined;
+          if (!existing) {
+            db.prepare(
+              `INSERT INTO player_stats (
+                player_key, player_name, games_played, games_won,
+                total_score, total_depth_meters, best_match_score, updated_at
+              ) VALUES (?, ?, 1, ?, ?, ?, ?, ?)`
+            ).run(
+              p.playerKey,
+              p.playerName,
+              p.isWinner ? 1 : 0,
+              p.score,
+              p.depthMeters,
+              p.score,
+              now
+            );
+          } else {
+            const prevBestMatch = Number(existing.best_match_score || 0);
+            db.prepare(
+              `UPDATE player_stats
+               SET player_name = ?,
+                   games_played = games_played + 1,
+                   games_won = games_won + ?,
+                   total_score = total_score + ?,
+                   total_depth_meters = total_depth_meters + ?,
+                   best_match_score = ?,
+                   updated_at = ?
+               WHERE player_key = ?`
+            ).run(
+              p.playerName,
+              p.isWinner ? 1 : 0,
+              p.score,
+              p.depthMeters,
+              Math.max(prevBestMatch, p.score),
+              now,
+              p.playerKey
+            );
+          }
+        }
+        const winner = params.players.find((p) => p.isWinner) ?? params.players[0];
+        if (winner) {
           db.prepare(
-            `INSERT INTO player_stats (
-              player_key, player_name, games_played, games_won,
-              total_score, total_depth_meters, best_match_score, updated_at
-            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?)`
+            `INSERT INTO match_history (
+              room_code, winner_name, winner_score, winner_depth,
+              player_count, total_rounds, difficulty, finished_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
           ).run(
-            p.playerKey,
-            p.playerName,
-            p.isWinner ? 1 : 0,
-            p.score,
-            p.depthMeters,
-            p.score,
+            params.roomCode,
+            winner.playerName,
+            winner.score,
+            winner.depthMeters,
+            params.players.length,
+            params.totalRounds,
+            params.difficulty,
             now
           );
-        } else {
-          const prevBestMatch = Number(existing.best_match_score || 0);
-          db.prepare(
-            `UPDATE player_stats
-             SET player_name = ?,
-                 games_played = games_played + 1,
-                 games_won = games_won + ?,
-                 total_score = total_score + ?,
-                 total_depth_meters = total_depth_meters + ?,
-                 best_match_score = ?,
-                 updated_at = ?
-             WHERE player_key = ?`
-          ).run(
-            p.playerName,
-            p.isWinner ? 1 : 0,
-            p.score,
-            p.depthMeters,
-            Math.max(prevBestMatch, p.score),
-            now,
-            p.playerKey
-          );
         }
-      }
-      const winner = params.players.find((p) => p.isWinner) ?? params.players[0];
-      if (winner) {
-        db.prepare(
-          `INSERT INTO match_history (
-            room_code, winner_name, winner_score, winner_depth,
-            player_count, total_rounds, difficulty, finished_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          params.roomCode,
-          winner.playerName,
-          winner.score,
-          winner.depthMeters,
-          params.players.length,
-          params.totalRounds,
-          params.difficulty,
-          now
-        );
-      }
-    });
-    tx();
-    return;
-  }
-
-  for (const p of params.players) {
-    const existing = await getPlayerStatsAsync(p.playerKey);
-    const updated: PlayerStatsRecord = existing ?? {
-      playerKey: p.playerKey,
-      playerName: p.playerName,
-      gamesPlayed: 0,
-      gamesWon: 0,
-      totalScore: 0,
-      totalDepthMeters: 0,
-      bestMatchScore: 0,
-      bestSingleWord: '',
-      bestSingleWordPoints: 0,
-      correctWords: 0,
-      wrongAttempts: 0,
-      krillionHits: 0,
-      updatedAt: now,
-    };
-    updated.playerName = p.playerName;
-    updated.gamesPlayed += 1;
-    if (p.isWinner) updated.gamesWon += 1;
-    updated.totalScore += p.score;
-    updated.totalDepthMeters += p.depthMeters;
-    updated.bestMatchScore = Math.max(updated.bestMatchScore, p.score);
-    updated.updatedAt = now;
-
-    if (HAS_KV) {
-      await kvCommand(['HSET', 'kt:stats', p.playerKey, JSON.stringify(updated)]);
-    } else {
-      const store = loadFallbackStore();
-      store.stats[p.playerKey] = updated;
-      saveFallbackStore(store);
+      });
+      tx();
+      return;
     }
-  }
 
-  const winner = params.players.find((p) => p.isWinner) ?? params.players[0];
-  if (winner) {
-    const record: MatchHistoryRecord = {
-      id: Date.now(),
-      roomCode: params.roomCode,
-      winnerName: winner.playerName,
-      winnerScore: winner.score,
-      winnerDepth: winner.depthMeters,
-      playerCount: params.players.length,
-      totalRounds: params.totalRounds,
-      difficulty: params.difficulty,
-      finishedAt: now,
-    };
-    if (HAS_KV) {
-      await kvCommand(['LPUSH', 'kt:matches', JSON.stringify(record)]);
-      await kvCommand(['LTRIM', 'kt:matches', 0, 29]);
-    } else {
-      const store = loadFallbackStore();
-      store.matches = [record, ...store.matches].slice(0, 30);
-      saveFallbackStore(store);
+    for (const p of params.players) {
+      const existing = await getPlayerStatsAsync(p.playerKey);
+      const updated: PlayerStatsRecord = existing ?? {
+        playerKey: p.playerKey,
+        playerName: p.playerName,
+        gamesPlayed: 0,
+        gamesWon: 0,
+        totalScore: 0,
+        totalDepthMeters: 0,
+        bestMatchScore: 0,
+        bestSingleWord: '',
+        bestSingleWordPoints: 0,
+        correctWords: 0,
+        wrongAttempts: 0,
+        krillionHits: 0,
+        updatedAt: now,
+      };
+      updated.playerName = p.playerName;
+      updated.gamesPlayed += 1;
+      if (p.isWinner) updated.gamesWon += 1;
+      updated.totalScore += p.score;
+      updated.totalDepthMeters += p.depthMeters;
+      updated.bestMatchScore = Math.max(updated.bestMatchScore, p.score);
+      updated.updatedAt = now;
+
+      if (getKvRestConfig()) {
+        await kvRestCommand(['HSET', 'kt:stats', p.playerKey, JSON.stringify(updated)]);
+      } else if (getRedisUrl()) {
+        await runRedis((c) => c.hset('kt:stats', p.playerKey, JSON.stringify(updated)));
+      } else {
+        const store = loadFallbackStore();
+        store.stats[p.playerKey] = updated;
+        saveFallbackStore(store);
+      }
     }
+
+    const winner = params.players.find((p) => p.isWinner) ?? params.players[0];
+    if (winner) {
+      const record: MatchHistoryRecord = {
+        id: Date.now(),
+        roomCode: params.roomCode,
+        winnerName: winner.playerName,
+        winnerScore: winner.score,
+        winnerDepth: winner.depthMeters,
+        playerCount: params.players.length,
+        totalRounds: params.totalRounds,
+        difficulty: params.difficulty,
+        finishedAt: now,
+      };
+      if (getKvRestConfig()) {
+        await kvRestCommand(['LPUSH', 'kt:matches', JSON.stringify(record)]);
+        await kvRestCommand(['LTRIM', 'kt:matches', 0, 29]);
+      } else if (getRedisUrl()) {
+        await runRedis(async (c) => {
+          await c.lpush('kt:matches', JSON.stringify(record));
+          await c.ltrim('kt:matches', 0, 29);
+        });
+      } else {
+        const store = loadFallbackStore();
+        store.matches = [record, ...store.matches].slice(0, 30);
+        saveFallbackStore(store);
+      }
+    }
+  } catch {
+    // Never interrupt match finish
   }
 }
 
@@ -460,8 +807,12 @@ export async function getPlayerStatsAsync(playerKey: string): Promise<PlayerStat
       .get(playerKey) as Record<string, unknown> | undefined;
     return row ? mapStatsRow(row) : null;
   }
-  if (HAS_KV) {
-    const raw = await kvCommand<string>(['HGET', 'kt:stats', playerKey]);
+  if (getKvRestConfig()) {
+    const raw = await kvRestCommand<string>(['HGET', 'kt:stats', playerKey]);
+    return raw ? (JSON.parse(raw) as PlayerStatsRecord) : null;
+  }
+  if (getRedisUrl()) {
+    const raw = await runRedis((c) => c.hget('kt:stats', playerKey));
     return raw ? (JSON.parse(raw) as PlayerStatsRecord) : null;
   }
   const store = loadFallbackStore();
@@ -481,17 +832,31 @@ export async function getLeaderboardAsync(limit = 20): Promise<PlayerStatsRecord
       .all(limit) as Record<string, unknown>[];
     return rows.map(mapStatsRow);
   }
-  if (HAS_KV) {
-    const rawAll = await kvCommand<string[]>(['HVALS', 'kt:stats']);
-    const list = (Array.isArray(rawAll) ? rawAll : [])
-      .map((s) => JSON.parse(s) as PlayerStatsRecord)
-      .filter((s) => s.correctWords > 0 || s.gamesPlayed > 0)
-      .sort((a, b) => b.bestMatchScore - a.bestMatchScore || b.totalDepthMeters - a.totalDepthMeters);
-    return list.slice(0, limit);
+  if (getKvRestConfig()) {
+    const rawAll = await kvRestCommand<string[]>(['HVALS', 'kt:stats']);
+    return sortLeaderboard(rawAll, limit);
+  }
+  if (getRedisUrl()) {
+    const rawAll = await runRedis((c) => c.hvals('kt:stats'));
+    return sortLeaderboard(rawAll, limit);
   }
   const store = loadFallbackStore();
   return Object.values(store.stats)
     .filter((s) => s.correctWords > 0 || s.gamesPlayed > 0)
+    .sort((a, b) => b.bestMatchScore - a.bestMatchScore || b.totalDepthMeters - a.totalDepthMeters)
+    .slice(0, limit);
+}
+
+function sortLeaderboard(rawAll: string[] | null, limit: number): PlayerStatsRecord[] {
+  return (Array.isArray(rawAll) ? rawAll : [])
+    .map((s) => {
+      try {
+        return JSON.parse(s) as PlayerStatsRecord;
+      } catch {
+        return null;
+      }
+    })
+    .filter((s): s is PlayerStatsRecord => Boolean(s) && (s!.correctWords > 0 || s!.gamesPlayed > 0))
     .sort((a, b) => b.bestMatchScore - a.bestMatchScore || b.totalDepthMeters - a.totalDepthMeters)
     .slice(0, limit);
 }
@@ -514,8 +879,12 @@ export async function getRecentMatchesAsync(limit = 15): Promise<MatchHistoryRec
       finishedAt: String(r.finished_at),
     }));
   }
-  if (HAS_KV) {
-    const rawList = await kvCommand<string[]>(['LRANGE', 'kt:matches', 0, limit - 1]);
+  if (getKvRestConfig()) {
+    const rawList = await kvRestCommand<string[]>(['LRANGE', 'kt:matches', 0, limit - 1]);
+    return (Array.isArray(rawList) ? rawList : []).map((s) => JSON.parse(s) as MatchHistoryRecord);
+  }
+  if (getRedisUrl()) {
+    const rawList = await runRedis((c) => c.lrange('kt:matches', 0, limit - 1));
     return (Array.isArray(rawList) ? rawList : []).map((s) => JSON.parse(s) as MatchHistoryRecord);
   }
   const store = loadFallbackStore();
@@ -535,8 +904,15 @@ export async function listSavedPresetsAsync(): Promise<SavedPresetRecord[]> {
       createdAt: String(r.created_at),
     }));
   }
-  if (HAS_KV) {
-    const raw = await kvCommand<string[]>(['HVALS', 'kt:presets']);
+  if (getKvRestConfig()) {
+    const raw = await kvRestCommand<string[]>(['HVALS', 'kt:presets']);
+    return (Array.isArray(raw) ? raw : [])
+      .map((s) => JSON.parse(s) as SavedPresetRecord)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, 20);
+  }
+  if (getRedisUrl()) {
+    const raw = await runRedis((c) => c.hvals('kt:presets'));
     return (Array.isArray(raw) ? raw : [])
       .map((s) => JSON.parse(s) as SavedPresetRecord)
       .sort((a, b) => b.id - a.id)
@@ -569,8 +945,12 @@ export async function savePresetAsync(
     settings,
     createdAt: now,
   };
-  if (HAS_KV) {
-    await kvCommand(['HSET', 'kt:presets', String(preset.id), JSON.stringify(preset)]);
+  if (getKvRestConfig()) {
+    await kvRestCommand(['HSET', 'kt:presets', String(preset.id), JSON.stringify(preset)]);
+    return preset;
+  }
+  if (getRedisUrl()) {
+    await runRedis((c) => c.hset('kt:presets', String(preset.id), JSON.stringify(preset)));
     return preset;
   }
   const store = loadFallbackStore();
@@ -585,8 +965,12 @@ export async function deletePresetAsync(id: number): Promise<void> {
     db.prepare('DELETE FROM saved_presets WHERE id = ?').run(id);
     return;
   }
-  if (HAS_KV) {
-    await kvCommand(['HDEL', 'kt:presets', String(id)]);
+  if (getKvRestConfig()) {
+    await kvRestCommand(['HDEL', 'kt:presets', String(id)]);
+    return;
+  }
+  if (getRedisUrl()) {
+    await runRedis((c) => c.hdel('kt:presets', String(id)));
     return;
   }
   const store = loadFallbackStore();
@@ -595,9 +979,14 @@ export async function deletePresetAsync(id: number): Promise<void> {
 }
 
 export function getStorageModeLabel(): string {
-  if (HAS_KV) return 'kv-redis';
-  if (!IS_SERVERLESS) return 'sqlite';
+  if (getKvRestConfig()) return 'kv-rest';
+  if (getRedisUrl()) return 'redis-url';
+  if (!isServerlessEnv()) return 'sqlite';
   return 'serverless-memory';
+}
+
+export function isEphemeralServerlessStorage(): boolean {
+  return getStorageModeLabel() === 'serverless-memory';
 }
 
 function mapStatsRow(r: Record<string, unknown>): PlayerStatsRecord {

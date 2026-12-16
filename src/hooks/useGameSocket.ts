@@ -6,7 +6,18 @@ import type {
   ServerToClientMessage,
   WordValidationResult,
 } from '../shared/types.ts';
+import { apiUrl, getExternalServerUrl } from '../utils/api.ts';
 import { soundFX } from '../utils/sound.ts';
+
+const REQUIRED_EXPIRED_CONFIRMATIONS = 4;
+
+async function safeJson<T>(res: Response): Promise<T | null> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
 
 function getOrCreatePlayerToken(): string {
   if (typeof window === 'undefined') return 'ssr_token';
@@ -58,20 +69,22 @@ export interface ToastNotice {
 
 type TransportMode = 'detecting' | 'ws' | 'http';
 
-const EXTERNAL_SERVER_URL =
-  ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SERVER_URL)?.replace(
-    /\/$/,
-    ''
-  ) || '';
-
-function apiUrl(path: string): string {
-  return EXTERNAL_SERVER_URL ? `${EXTERNAL_SERVER_URL}${path}` : path;
+interface HttpGameResponse {
+  state?: RoomStatePayload;
+  wordFeedback?: WordValidationResult;
+  error?: string;
+  reason?: string;
+  left?: boolean;
+  expired?: boolean;
+  kicked?: boolean;
+  transient?: boolean;
 }
 
 export function useGameSocket() {
   const [playerToken] = useState<string>(() => getOrCreatePlayerToken());
   const [playerName, setPlayerNameState] = useState<string>(() => getInitialPlayerName());
   const [transport, setTransport] = useState<TransportMode>('detecting');
+  const [wsOpen, setWsOpen] = useState(false);
   const [connected, setConnected] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [roomState, setRoomState] = useState<RoomStatePayload | null>(null);
@@ -81,6 +94,7 @@ export function useGameSocket() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const activeRoomCodeRef = useRef<string | null>(getSavedRoomCode());
+  const roomStateRef = useRef<RoomStatePayload | null>(null);
   const playerNameRef = useRef<string>(playerName);
   const transportRef = useRef<TransportMode>('detecting');
   const hasEverOpenedWsRef = useRef(false);
@@ -93,6 +107,17 @@ export function useGameSocket() {
   const hasRttOffsetRef = useRef(false);
   const serverOffsetRef = useRef(0);
   const consecutiveExpiredRef = useRef(0);
+  const autoRejoinPendingRef = useRef(false);
+  const sessionEpochRef = useRef(1);
+  const prevPhaseRef = useRef<string | null>(null);
+  const prevTurnNumberRef = useRef<number | null>(null);
+  const lastAppliedVersionRef = useRef<{
+    code: string;
+    version: number;
+    phase: string;
+    round: number;
+    turn: number;
+  } | null>(null);
 
   const pushToast = useCallback(
     (message: string, kind: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -106,40 +131,79 @@ export function useGameSocket() {
   );
 
   const clearActiveRoomSession = useCallback(() => {
+    sessionEpochRef.current += 1;
     activeRoomCodeRef.current = null;
+    roomStateRef.current = null;
+    lastAppliedVersionRef.current = null;
+    prevPhaseRef.current = null;
+    prevTurnNumberRef.current = null;
+    autoRejoinPendingRef.current = false;
     setSavedRoomCode(null);
     consecutiveExpiredRef.current = 0;
     setRoomState(null);
     setLastWordFeedback(null);
   }, []);
 
-  const applyRoomStateUpdate = useCallback((nextState: RoomStatePayload) => {
-    activeRoomCodeRef.current = nextState.code;
-    setSavedRoomCode(nextState.code);
-    consecutiveExpiredRef.current = 0;
+  const applyRoomStateUpdate = useCallback(
+    (nextState: RoomStatePayload, forceAcceptVersion = false) => {
+      const last = lastAppliedVersionRef.current;
+      if (!forceAcceptVersion && last && last.code === nextState.code) {
+        const nextVer = typeof nextState.stateVersion === 'number' ? nextState.stateVersion : 0;
+        if (nextVer > 0 && last.version > 0 && nextVer < last.version) {
+          return;
+        }
+        if (
+          (nextVer === 0 || last.version === 0) &&
+          nextState.phase === last.phase &&
+          nextState.currentRound === last.round &&
+          nextState.turnNumber < last.turn
+        ) {
+          return;
+        }
+      }
 
-    const rawOffset = nextState.serverTime - Date.now();
-    if (!hasRttOffsetRef.current || Math.abs(rawOffset - serverOffsetRef.current) > 1500) {
-      serverOffsetRef.current = rawOffset;
-      setServerOffsetMs(rawOffset);
-    }
-    setRoomState((prev) => {
-      if (prev?.turnNumber !== nextState.turnNumber) {
+      lastAppliedVersionRef.current = {
+        code: nextState.code,
+        version: typeof nextState.stateVersion === 'number' ? nextState.stateVersion : 0,
+        phase: nextState.phase,
+        round: nextState.currentRound,
+        turn: nextState.turnNumber,
+      };
+      activeRoomCodeRef.current = nextState.code;
+      roomStateRef.current = nextState;
+      autoRejoinPendingRef.current = false;
+      setSavedRoomCode(nextState.code);
+      consecutiveExpiredRef.current = 0;
+
+      const rawOffset = nextState.serverTime - Date.now();
+      if (!hasRttOffsetRef.current || Math.abs(rawOffset - serverOffsetRef.current) > 1500) {
+        serverOffsetRef.current = rawOffset;
+        setServerOffsetMs(rawOffset);
+      }
+
+      const prevPhase = prevPhaseRef.current;
+      const prevTurn = prevTurnNumberRef.current;
+      prevPhaseRef.current = nextState.phase;
+      prevTurnNumberRef.current = nextState.turnNumber;
+
+      if (prevTurn !== null && prevTurn !== nextState.turnNumber) {
         setLastWordFeedback(null);
       }
-      if (prev?.phase !== nextState.phase) {
-        if (nextState.phase === 'PLAYING' && prev?.phase === 'COUNTDOWN') {
+      if (prevPhase !== nextState.phase) {
+        if (nextState.phase === 'PLAYING' && prevPhase === 'COUNTDOWN') {
           soundFX.playRoundStart();
           setLastWordFeedback(null);
-        } else if (nextState.phase === 'GAME_OVER') {
+        } else if (nextState.phase === 'GAME_OVER' && prevPhase !== null) {
           soundFX.playVictory();
         } else if (nextState.phase === 'LOBBY') {
           setLastWordFeedback(null);
         }
       }
-      return nextState;
-    });
-  }, []);
+
+      setRoomState(nextState);
+    },
+    []
+  );
 
   const applyWordFeedback = useCallback((result: WordValidationResult) => {
     setLastWordFeedback(result);
@@ -166,6 +230,7 @@ export function useGameSocket() {
   const switchToHttpMode = useCallback(() => {
     transportRef.current = 'http';
     setTransport('http');
+    setWsOpen(false);
     setConnected(true);
     setReconnecting(false);
     if (reconnectBannerTimerRef.current) {
@@ -188,26 +253,39 @@ export function useGameSocket() {
     }
 
     // Auto-restore saved room session if page refreshed in HTTP mode
-    if (activeRoomCodeRef.current) {
+    const savedCode = activeRoomCodeRef.current;
+    if (savedCode) {
+      const epoch = sessionEpochRef.current;
+      if (!roomStateRef.current) {
+        autoRejoinPendingRef.current = true;
+      }
       void fetch(apiUrl('/api/game'), {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: 'join_room',
-          roomCode: activeRoomCodeRef.current,
+          roomCode: savedCode,
           playerName: playerNameRef.current || 'Spieler',
           playerToken,
         }),
       })
-        .then((r) => r.json())
-        .then((data: { state?: RoomStatePayload; error?: string }) => {
-          if (data.state) {
-            applyRoomStateUpdate(data.state);
-          } else {
+        .then(async (r) => ({ status: r.status, data: await safeJson<HttpGameResponse>(r) }))
+        .then(({ status, data }) => {
+          if (sessionEpochRef.current !== epoch) return;
+          if (data?.state) {
+            applyRoomStateUpdate(data.state, true);
+          } else if (status === 404 && !data?.transient && !roomStateRef.current) {
             clearActiveRoomSession();
+          } else {
+            autoRejoinPendingRef.current = false;
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (sessionEpochRef.current === epoch) {
+            autoRejoinPendingRef.current = false;
+          }
+        });
     }
   }, [applyRoomStateUpdate, clearActiveRoomSession, playerToken]);
 
@@ -221,9 +299,10 @@ export function useGameSocket() {
       return;
     }
 
+    const externalServerUrl = getExternalServerUrl();
     let wsUrl: string;
-    if (EXTERNAL_SERVER_URL) {
-      const parsed = new URL(EXTERNAL_SERVER_URL);
+    if (externalServerUrl) {
+      const parsed = new URL(externalServerUrl);
       const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
       wsUrl = `${wsProto}//${parsed.host}/ws`;
     } else {
@@ -254,6 +333,7 @@ export function useGameSocket() {
       }
       transportRef.current = 'ws';
       setTransport('ws');
+      setWsOpen(true);
       setConnected(true);
       setReconnecting(false);
       reconnectAttemptRef.current = 0;
@@ -261,6 +341,9 @@ export function useGameSocket() {
       ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
 
       if (activeRoomCodeRef.current) {
+        if (!roomStateRef.current) {
+          autoRejoinPendingRef.current = true;
+        }
         ws.send(
           JSON.stringify({
             type: 'join_room',
@@ -304,13 +387,25 @@ export function useGameSocket() {
           return;
         }
         if (msg.type === 'error') {
+          if (
+            autoRejoinPendingRef.current &&
+            !roomStateRef.current &&
+            msg.message.toLowerCase().includes('nicht gefunden')
+          ) {
+            clearActiveRoomSession();
+            return;
+          }
+          autoRejoinPendingRef.current = false;
           pushToast(msg.message, 'error');
           return;
         }
         if (msg.type === 'room_expired') {
           if (!msg.code || msg.code === activeRoomCodeRef.current) {
+            const wasSilentAutoRejoin = autoRejoinPendingRef.current && !roomStateRef.current;
             clearActiveRoomSession();
-            pushToast(msg.reason || 'Dieser Spielraum ist nicht mehr aktiv.', 'warning');
+            if (!wasSilentAutoRejoin) {
+              pushToast(msg.reason || 'Dieser Spielraum ist nicht mehr aktiv.', 'warning');
+            }
           }
           return;
         }
@@ -330,6 +425,7 @@ export function useGameSocket() {
       if (wsRef.current === ws) {
         wsRef.current = null;
       }
+      setWsOpen(false);
 
       // Only switch permanently to HTTP if WebSocket NEVER worked (serverless host)
       if (!hasEverOpenedWsRef.current && !openedThisSocket) {
@@ -371,11 +467,11 @@ export function useGameSocket() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(apiUrl('/api/health'));
+        const res = await fetch(apiUrl('/api/health'), { cache: 'no-store' });
         if (!res.ok) throw new Error('Health failed');
-        const data = (await res.json()) as { mode?: string };
+        const data = await safeJson<{ mode?: string }>(res);
         if (cancelled) return;
-        if (data.mode === 'http-serverless') {
+        if (data?.mode === 'http-serverless') {
           switchToHttpMode();
         } else {
           connectWebSocket();
@@ -414,35 +510,38 @@ export function useGameSocket() {
     };
   }, [connectWebSocket, switchToHttpMode]);
 
-  // Adaptive HTTP Polling in HTTP mode OR temporarily while WS is reconnecting inside a room
+  // Adaptive HTTP polling in HTTP mode OR immediately whenever WS is not open inside a room
   useEffect(() => {
-    const shouldHttpPoll =
-      Boolean(roomState?.code) && (transport === 'http' || reconnecting);
+    const shouldHttpPoll = Boolean(roomState?.code) && (transport === 'http' || !wsOpen);
     if (!shouldHttpPoll) return;
 
     const intervalMs =
       roomState?.phase === 'PLAYING' || roomState?.phase === 'COUNTDOWN' ? 450 : 1200;
 
     const id = window.setInterval(async () => {
-      if (pollInFlightRef.current || !activeRoomCodeRef.current) return;
+      const requestCode = activeRoomCodeRef.current;
+      if (pollInFlightRef.current || !requestCode) return;
+      const epoch = sessionEpochRef.current;
       pollInFlightRef.current = true;
       try {
         const res = await fetch(
           apiUrl(
-            `/api/game?code=${encodeURIComponent(activeRoomCodeRef.current)}&playerId=${encodeURIComponent(playerToken)}`
-          )
+            `/api/game?code=${encodeURIComponent(requestCode)}&playerId=${encodeURIComponent(playerToken)}`
+          ),
+          { cache: 'no-store' }
         );
-        const data = (await res.json()) as {
-          state?: RoomStatePayload;
-          kicked?: boolean;
-          expired?: boolean;
-          reason?: string;
-          error?: string;
-        };
-        if (data.expired && res.status === 404) {
+        if (sessionEpochRef.current !== epoch || activeRoomCodeRef.current !== requestCode) {
+          return;
+        }
+        const data = await safeJson<HttpGameResponse>(res);
+        if (sessionEpochRef.current !== epoch || activeRoomCodeRef.current !== requestCode) {
+          return;
+        }
+        if (!data) return;
+
+        if (res.status === 404 && data.expired && !data.transient) {
           consecutiveExpiredRef.current += 1;
-          // Require 2 consecutive confirmed expirations before exiting room UI
-          if (consecutiveExpiredRef.current >= 2) {
+          if (consecutiveExpiredRef.current >= REQUIRED_EXPIRED_CONFIRMATIONS) {
             clearActiveRoomSession();
             pushToast(
               data.reason || data.error || 'Dieser Spielraum existiert nicht mehr.',
@@ -451,7 +550,7 @@ export function useGameSocket() {
           }
           return;
         }
-        if (!res.ok) return;
+        if (res.status >= 500 || data.transient || !res.ok) return;
         if (data.kicked) {
           clearActiveRoomSession();
           pushToast(data.reason || 'Du bist nicht mehr im Raum.', 'error');
@@ -461,7 +560,7 @@ export function useGameSocket() {
           applyRoomStateUpdate(data.state);
         }
       } catch {
-        // Ignore transient poll glitches
+        // Ignore transient poll glitches without touching active room session
       } finally {
         pollInFlightRef.current = false;
       }
@@ -470,7 +569,7 @@ export function useGameSocket() {
     return () => window.clearInterval(id);
   }, [
     transport,
-    reconnecting,
+    wsOpen,
     roomState?.code,
     roomState?.phase,
     playerToken,
@@ -481,30 +580,62 @@ export function useGameSocket() {
 
   const sendHttpAction = useCallback(
     async (payload: Record<string, unknown>) => {
+      const actionType = String(payload.type || '');
+      const isJoinOrCreate = actionType === 'create_room' || actionType === 'join_room';
+      const isLeave = actionType === 'leave_room';
+      const requestCode = String(payload.roomCode ?? activeRoomCodeRef.current ?? '')
+        .trim()
+        .toUpperCase();
+      const epoch = sessionEpochRef.current;
+
       try {
         const res = await fetch(apiUrl('/api/game'), {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...payload,
             playerToken,
-            roomCode: payload.roomCode ?? activeRoomCodeRef.current ?? '',
+            roomCode: requestCode,
           }),
         });
-        const data = (await res.json()) as {
-          state?: RoomStatePayload;
-          wordFeedback?: WordValidationResult;
-          error?: string;
-          left?: boolean;
-          expired?: boolean;
-        };
+        if (isLeave) return;
+        if (sessionEpochRef.current !== epoch) return;
+        if (!isJoinOrCreate && requestCode && activeRoomCodeRef.current !== requestCode) return;
+
+        const data = await safeJson<HttpGameResponse>(res);
+        if (sessionEpochRef.current !== epoch) return;
+        if (!isJoinOrCreate && requestCode && activeRoomCodeRef.current !== requestCode) return;
+
+        if (res.status >= 500 || data?.transient) {
+          if (actionType !== 'sync_state') {
+            pushToast(data?.error || 'Kurzer Server-Hänger – bitte nochmal versuchen.', 'warning');
+          }
+          return;
+        }
+        if (!data) {
+          if (actionType !== 'sync_state') {
+            pushToast('Serverantwort konnte nicht gelesen werden.', 'error');
+          }
+          return;
+        }
         if (data.left) {
           clearActiveRoomSession();
           return;
         }
-        if (data.expired) {
+        if (data.kicked) {
           clearActiveRoomSession();
-          pushToast(data.error || 'Dieser Spielraum existiert nicht mehr.', 'warning');
+          pushToast(data.reason || data.error || 'Du bist nicht mehr im Raum.', 'error');
+          return;
+        }
+        if (res.status === 404 && data.expired && !data.transient && !isJoinOrCreate) {
+          consecutiveExpiredRef.current += 1;
+          if (consecutiveExpiredRef.current >= REQUIRED_EXPIRED_CONFIRMATIONS) {
+            clearActiveRoomSession();
+            pushToast(data.error || 'Dieser Spielraum existiert nicht mehr.', 'warning');
+          } else if (actionType !== 'sync_state') {
+            pushToast('Verbindung zum Raum wird geprüft...', 'warning');
+          }
           return;
         }
         if (data.error) {
@@ -514,9 +645,9 @@ export function useGameSocket() {
           applyWordFeedback(data.wordFeedback);
         }
         if (data.state) {
-          applyRoomStateUpdate(data.state);
+          applyRoomStateUpdate(data.state, isJoinOrCreate);
           if (
-            (payload.type === 'create_room' || payload.type === 'join_room') &&
+            isJoinOrCreate &&
             wsRef.current &&
             wsRef.current.readyState === WebSocket.OPEN
           ) {
@@ -531,7 +662,9 @@ export function useGameSocket() {
           }
         }
       } catch {
-        pushToast('Server nicht erreichbar.', 'error');
+        if (!isLeave && actionType !== 'sync_state') {
+          pushToast('Server nicht erreichbar.', 'error');
+        }
       }
     },
     [applyRoomStateUpdate, applyWordFeedback, clearActiveRoomSession, playerToken, pushToast]
@@ -559,6 +692,8 @@ export function useGameSocket() {
   const createRoom = useCallback(
     (name: string, settings?: Partial<RoomSettings>) => {
       const cleanName = name.trim() || 'Spieler 1';
+      autoRejoinPendingRef.current = false;
+      consecutiveExpiredRef.current = 0;
       setPlayerName(cleanName);
       setLastWordFeedback(null);
       return sendMessage({
@@ -579,6 +714,8 @@ export function useGameSocket() {
         return false;
       }
       const cleanName = name.trim() || 'Spieler';
+      autoRejoinPendingRef.current = false;
+      consecutiveExpiredRef.current = 0;
       setPlayerName(cleanName);
       setLastWordFeedback(null);
       return sendMessage({
@@ -594,17 +731,20 @@ export function useGameSocket() {
   const leaveRoom = useCallback(() => {
     const code = activeRoomCodeRef.current;
     clearActiveRoomSession();
-    if (transportRef.current === 'http' && code) {
-      void sendHttpAction({ type: 'leave_room', roomCode: code });
-    } else if (code) {
-      sendMessage({ type: 'leave_room', roomCode: code } as unknown as ClientToServerMessage);
+    if (code) {
+      const ws = wsRef.current;
+      if (transportRef.current === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'leave_room' }));
+      } else {
+        void sendHttpAction({ type: 'leave_room', roomCode: code });
+      }
     }
     const url = new URL(window.location.href);
     if (url.searchParams.has('room')) {
       url.searchParams.delete('room');
       window.history.replaceState({}, '', url.toString());
     }
-  }, [clearActiveRoomSession, sendHttpAction, sendMessage]);
+  }, [clearActiveRoomSession, sendHttpAction]);
 
   return {
     playerToken,

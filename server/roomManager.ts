@@ -17,9 +17,11 @@ import type {
 } from '../src/shared/types.ts';
 import { DEFAULT_ROOM_SETTINGS } from '../src/shared/types.ts';
 import {
+  StorageUnavailableError,
   deleteRoomStateJson,
   listStoredRoomCodes,
   loadRoomStateJson,
+  loadRoomStateWithVersion,
   recordMatchCompletionAsync,
   recordWordAttemptStatAsync,
   saveRoomStateJson,
@@ -59,6 +61,7 @@ interface InternalPlayer {
   lives: number;
   maxLives: number;
   eliminated: boolean;
+  isSpectator?: boolean;
   score: number;
   depthMeters: number;
   streak: number;
@@ -76,6 +79,7 @@ interface InternalPlayer {
 
 interface InternalRoom {
   code: string;
+  version: number;
   phase: RoomPhase;
   roundStage: RoundStage;
   finalCheckPendingIds: string[];
@@ -102,6 +106,7 @@ interface InternalRoom {
 
 interface PersistedRoomSnapshot {
   code: string;
+  version?: number;
   phase: RoomPhase;
   roundStage: RoundStage;
   finalCheckPendingIds: string[];
@@ -159,7 +164,7 @@ export class RoomManager {
         this.clearTimers(room);
         if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
         this.rooms.delete(code);
-        void deleteRoomStateJson(code);
+        void deleteRoomStateJson(code).catch(() => {});
       }
     }
   }
@@ -208,9 +213,11 @@ export class RoomManager {
   }
 
   private persistRoomSnapshot(room: InternalRoom): void {
+    room.version = (room.version || 0) + 1;
     room.updatedAt = Date.now();
     const snapshot: PersistedRoomSnapshot = {
       code: room.code,
+      version: room.version,
       phase: room.phase,
       roundStage: room.roundStage,
       finalCheckPendingIds: [...room.finalCheckPendingIds],
@@ -225,6 +232,7 @@ export class RoomManager {
         lives: p.lives,
         maxLives: p.maxLives,
         eliminated: p.eliminated,
+        isSpectator: p.isSpectator,
         score: p.score,
         depthMeters: p.depthMeters,
         streak: p.streak,
@@ -252,7 +260,7 @@ export class RoomManager {
       pausedRemainingMs: room.pausedRemainingMs,
       updatedAt: room.updatedAt,
     };
-    void saveRoomStateJson(room.code, JSON.stringify(snapshot));
+    void saveRoomStateJson(room.code, JSON.stringify(snapshot), room.version).catch(() => {});
   }
 
   private async ensureRoomLoaded(rawCode: string): Promise<InternalRoom | undefined> {
@@ -261,11 +269,11 @@ export class RoomManager {
     const mem = this.rooms.get(code);
     if (mem) return mem;
 
-    const raw = await loadRoomStateJson(code);
-    if (!raw) return undefined;
+    const loaded = await loadRoomStateWithVersion(code);
+    if (!loaded) return undefined;
 
     try {
-      const parsed = JSON.parse(raw) as Partial<PersistedRoomSnapshot>;
+      const parsed = JSON.parse(loaded.json) as Partial<PersistedRoomSnapshot>;
       if (!parsed || !parsed.code || !parsed.players || !Array.isArray(parsed.players)) {
         return undefined;
       }
@@ -287,15 +295,26 @@ export class RoomManager {
         });
       }
 
+      const mergedSettings = this.mergeSettings(DEFAULT_ROOM_SETTINGS, parsed.settings ?? {});
+      const phase = parsed.phase ?? 'LOBBY';
       const room: InternalRoom = {
         code: parsed.code,
-        phase: parsed.phase ?? 'LOBBY',
+        version: Math.max(1, Number(parsed.version ?? loaded.version ?? 1)),
+        phase,
         roundStage: parsed.roundStage ?? 'NORMAL',
         finalCheckPendingIds: parsed.finalCheckPendingIds ?? [],
-        settings: this.mergeSettings(DEFAULT_ROOM_SETTINGS, parsed.settings ?? {}),
+        settings: mergedSettings,
         players: playersMap,
         playerOrder: parsed.playerOrder ?? Array.from(playersMap.keys()),
-        prompts: prompts.length > 0 ? prompts : selectPromptsForMatch(DEFAULT_ROOM_SETTINGS),
+        prompts:
+          prompts.length > 0
+            ? prompts
+            : phase !== 'LOBBY'
+              ? selectPromptsForMatch({
+                  ...mergedSettings,
+                  totalRounds: Math.max(mergedSettings.totalRounds, 30),
+                })
+              : [],
         currentRound: parsed.currentRound ?? 0,
         activePlayerId: parsed.activePlayerId ?? null,
         turnNumber: parsed.turnNumber ?? 0,
@@ -384,7 +403,17 @@ export class RoomManager {
     }
 
     if (msg.type === 'create_room') {
-      await this.createRoom(ws, msg.playerName, msg.playerToken, msg.settings);
+      try {
+        await this.createRoom(ws, msg.playerName, msg.playerToken, msg.settings);
+      } catch (err) {
+        this.send(ws, {
+          type: 'error',
+          message:
+            err instanceof StorageUnavailableError
+              ? 'Kurzer Speicherfehler – bitte nochmal versuchen.'
+              : 'Raum konnte nicht erstellt werden.',
+        });
+      }
       return;
     }
 
@@ -399,7 +428,19 @@ export class RoomManager {
       return;
     }
 
-    const room = await this.ensureRoomLoaded(session.roomCode);
+    let room: InternalRoom | undefined;
+    try {
+      room = await this.ensureRoomLoaded(session.roomCode);
+    } catch (err) {
+      if (err instanceof StorageUnavailableError) {
+        this.send(ws, {
+          type: 'error',
+          message: 'Kurzer Speicherfehler – bitte nochmal versuchen.',
+        });
+        return;
+      }
+      throw err;
+    }
     if (!room) {
       this.socketToPlayer.delete(ws);
       this.send(ws, {
@@ -601,6 +642,7 @@ export class RoomManager {
     error?: string;
     left?: boolean;
     expired?: boolean;
+    kicked?: boolean;
   }> {
     const code = params.roomCode.trim().toUpperCase();
     const room = await this.ensureRoomLoaded(code);
@@ -611,7 +653,7 @@ export class RoomManager {
 
     const player = room.players.get(params.playerToken);
     if (!player) {
-      return { expired: true, error: 'Du bist nicht mehr in diesem Raum.' };
+      return { kicked: true, error: 'Du bist nicht mehr in diesem Raum.' };
     }
     if (player.disconnectTimer) {
       clearTimeout(player.disconnectTimer);
@@ -772,6 +814,7 @@ export class RoomManager {
       lives: settings.startingLives,
       maxLives: settings.startingLives,
       eliminated: false,
+      isSpectator: false,
       score: 0,
       depthMeters: 0,
       streak: 0,
@@ -786,6 +829,7 @@ export class RoomManager {
 
     const room: InternalRoom = {
       code,
+      version: 0,
       phase: 'LOBBY',
       roundStage: 'NORMAL',
       finalCheckPendingIds: [],
@@ -833,6 +877,7 @@ export class RoomManager {
       lives: room.settings.startingLives,
       maxLives: room.settings.startingLives,
       eliminated: isMidGame,
+      isSpectator: isMidGame,
       score: 0,
       depthMeters: 0,
       streak: 0,
@@ -861,7 +906,19 @@ export class RoomManager {
     playerToken: string
   ): Promise<void> {
     const code = rawCode.trim().toUpperCase();
-    const room = await this.ensureRoomLoaded(code);
+    let room: InternalRoom | undefined;
+    try {
+      room = await this.ensureRoomLoaded(code);
+    } catch (err) {
+      if (err instanceof StorageUnavailableError) {
+        this.send(ws, {
+          type: 'error',
+          message: 'Kurzer Speicherfehler – bitte nochmal versuchen.',
+        });
+        return;
+      }
+      throw err;
+    }
     if (!room) {
       this.send(ws, { type: 'error', message: `Raum „${code}“ nicht gefunden.` });
       return;
@@ -961,7 +1018,7 @@ export class RoomManager {
       this.clearTimers(room);
       if (explicitLeave) {
         this.rooms.delete(room.code);
-        void deleteRoomStateJson(room.code);
+        void deleteRoomStateJson(room.code).catch(() => {});
       } else {
         this.persistRoomSnapshot(room);
       }
@@ -982,11 +1039,12 @@ export class RoomManager {
 
     if (wasActiveTurn) {
       const alive = this.getAlivePlayers(room);
+      const participants = this.getParticipantCount(room);
       if (room.roundStage === 'FINAL_CHECK' && room.finalCheckPendingIds.length > 0) {
         this.startTurn(room, room.finalCheckPendingIds[0]);
         return;
       }
-      if (room.players.size >= 2 && alive.length <= 1) {
+      if (participants >= 2 && alive.length <= 1) {
         this.finishMatch(room);
         return;
       }
@@ -998,6 +1056,14 @@ export class RoomManager {
       }
       this.startTurn(room);
       return;
+    }
+
+    if (room.phase === 'PLAYING' && room.roundStage !== 'FINAL_CHECK') {
+      const alive = this.getAlivePlayers(room);
+      if (this.getParticipantCount(room) >= 2 && alive.length <= 1) {
+        this.finishMatch(room);
+        return;
+      }
     }
 
     this.broadcastRoomState(room);
@@ -1032,7 +1098,7 @@ export class RoomManager {
     // Prepare enough prompts for long matches
     const promptSettings = {
       ...room.settings,
-      totalRounds: Math.max(room.settings.totalRounds, 24),
+      totalRounds: Math.max(room.settings.totalRounds, 30),
     };
     room.prompts = selectPromptsForMatch(promptSettings);
     room.currentRound = 1;
@@ -1049,6 +1115,7 @@ export class RoomManager {
       p.lives = room.settings.startingLives;
       p.maxLives = room.settings.startingLives;
       p.eliminated = false;
+      p.isSpectator = false;
       p.score = 0;
       p.depthMeters = 0;
       p.streak = 0;
@@ -1075,11 +1142,19 @@ export class RoomManager {
     }, 2500);
   }
 
+  private getParticipantCount(room: InternalRoom): number {
+    let count = 0;
+    for (const p of room.players.values()) {
+      if (!p.isSpectator) count += 1;
+    }
+    return count;
+  }
+
   private getAlivePlayers(room: InternalRoom): InternalPlayer[] {
     const alive: InternalPlayer[] = [];
     for (const pid of room.playerOrder) {
       const p = room.players.get(pid);
-      if (p && !p.eliminated) {
+      if (p && !p.eliminated && !p.isSpectator) {
         alive.push(p);
       }
     }
@@ -1133,9 +1208,10 @@ export class RoomManager {
     });
 
     const alive = this.getAlivePlayers(room);
+    const participants = this.getParticipantCount(room);
     if (
       room.roundStage !== 'FINAL_CHECK' &&
-      (alive.length === 0 || (room.players.size >= 2 && alive.length <= 1))
+      (alive.length === 0 || (participants >= 2 && alive.length <= 1))
     ) {
       this.finishMatch(room);
       return;
@@ -1206,9 +1282,11 @@ export class RoomManager {
       playerName: active.name,
     };
 
+    const participants = this.getParticipantCount(room);
+
     if (room.roundStage === 'NORMAL') {
       const pending = this.getAliveOrderedIdsAfter(room, active.id);
-      if (room.players.size >= 2 && pending.length > 0) {
+      if (participants >= 2 && pending.length > 0) {
         room.roundStage = 'FINAL_CHECK';
         room.finalCheckPendingIds = pending;
         this.broadcastEvent(
@@ -1231,7 +1309,7 @@ export class RoomManager {
       );
 
       const alive = this.getAlivePlayers(room);
-      if ((room.players.size >= 2 && alive.length <= 1) || alive.length === 0) {
+      if ((participants >= 2 && alive.length <= 1) || alive.length === 0) {
         this.finishMatch(room);
         return;
       }
@@ -1257,7 +1335,7 @@ export class RoomManager {
 
     room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => {
       const p = room.players.get(id);
-      return p !== undefined && !p.eliminated;
+      return p !== undefined && !p.eliminated && !p.isSpectator;
     });
 
     if (room.finalCheckPendingIds.length > 0) {
@@ -1266,7 +1344,7 @@ export class RoomManager {
     }
 
     const alive = this.getAlivePlayers(room);
-    if ((room.players.size >= 2 && alive.length <= 1) || alive.length === 0) {
+    if ((participants >= 2 && alive.length <= 1) || alive.length === 0) {
       this.finishMatch(room);
       return;
     }
@@ -1495,14 +1573,14 @@ export class RoomManager {
       room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => id !== player.id);
       room.finalCheckPendingIds = room.finalCheckPendingIds.filter((id) => {
         const p = room.players.get(id);
-        return p !== undefined && !p.eliminated;
+        return p !== undefined && !p.eliminated && !p.isSpectator;
       });
 
       if (room.finalCheckPendingIds.length > 0) {
         this.startTurn(room, room.finalCheckPendingIds[0]);
       } else {
         const alive = this.getAlivePlayers(room);
-        if ((room.players.size >= 2 && alive.length <= 1) || alive.length === 0) {
+        if ((this.getParticipantCount(room) >= 2 && alive.length <= 1) || alive.length === 0) {
           this.finishMatch(room);
           return result;
         }
@@ -1521,6 +1599,7 @@ export class RoomManager {
   }
 
   private finishMatch(room: InternalRoom): void {
+    if (room.phase === 'GAME_OVER') return;
     this.clearTimers(room);
     room.phase = 'GAME_OVER';
     room.turnEndsAt = undefined;
@@ -1528,11 +1607,13 @@ export class RoomManager {
     room.pausedRemainingMs = undefined;
     room.activePlayerId = null;
 
-    // Sort by alive first, then highest score
-    const sorted = Array.from(room.players.values()).sort((a, b) => {
-      if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
-      return b.score - a.score;
-    });
+    const participants = Array.from(room.players.values()).filter((p) => !p.isSpectator);
+    const sorted = (participants.length > 0 ? participants : Array.from(room.players.values())).sort(
+      (a, b) => {
+        if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+        return b.score - a.score;
+      }
+    );
 
     const winner = sorted[0];
 
@@ -1548,7 +1629,7 @@ export class RoomManager {
           depthMeters: p.depthMeters,
           isWinner: p.id === winner?.id,
         })),
-      });
+      }).catch(() => {});
     }
 
     this.broadcastRoomState(room);
@@ -1575,6 +1656,7 @@ export class RoomManager {
       p.lives = room.settings.startingLives;
       p.maxLives = room.settings.startingLives;
       p.eliminated = false;
+      p.isSpectator = false;
       p.score = 0;
       p.depthMeters = 0;
       p.streak = 0;
@@ -1634,6 +1716,9 @@ export class RoomManager {
       : undefined;
 
     const sortedForWinner = [...publicPlayers].sort((a, b) => {
+      const aSpec = Boolean(room.players.get(a.id)?.isSpectator);
+      const bSpec = Boolean(room.players.get(b.id)?.isSpectator);
+      if (aSpec !== bSpec) return aSpec ? 1 : -1;
       if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
       return b.score - a.score;
     });
@@ -1661,11 +1746,12 @@ export class RoomManager {
       turnEndsAt: room.turnEndsAt,
       pausedRemainingMs: room.pausedRemainingMs,
       currentPrompt,
-      usedWordsInRound: room.usedWordsInRound.slice(-14),
+      usedWordsInRound: room.usedWordsInRound.slice(-40),
       lastTurnEvent: room.lastTurnEvent,
       myAcceptedAnswers: me?.myAcceptedInPrompt ?? [],
       gameWinner,
       serverTime: Date.now(),
+      stateVersion: room.version || 1,
     };
   }
 
@@ -1717,7 +1803,7 @@ export class RoomManager {
       startingLives: lives,
       turnsPerPrompt: Math.max(2, Math.min(20, Number(patch.turnsPerPrompt ?? base.turnsPerPrompt))),
       roundDurationSec: turnSec,
-      totalRounds: Math.max(1, Math.min(20, Number(patch.totalRounds ?? base.totalRounds))),
+      totalRounds: Math.max(1, Math.min(30, Number(patch.totalRounds ?? base.totalRounds))),
       difficulty: patch.difficulty ?? base.difficulty,
       enabledCategories:
         Array.isArray(patch.enabledCategories) && patch.enabledCategories.length > 0

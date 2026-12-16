@@ -8,6 +8,7 @@ import { germanDict } from './server/germanDictionary.ts';
 import { ALL_PROMPTS_COUNT } from './server/promptBank.ts';
 import { RoomManager } from './server/roomManager.ts';
 import {
+  StorageUnavailableError,
   deletePresetAsync,
   getLeaderboardAsync,
   getPlayerStatsAsync,
@@ -21,6 +22,33 @@ import type { RoomSettings } from './src/shared/types.ts';
 async function bootstrap() {
   const app = express();
   app.use(express.json({ limit: '256kb' }));
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    res.setHeader('Access-Control-Allow-Origin', origin ? String(origin) : '*');
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  const handleRouteError = (res: express.Response, err: unknown) => {
+    if (err instanceof StorageUnavailableError) {
+      res.status(503).json({
+        transient: true,
+        error: 'Speicher kurz nicht erreichbar – verbinde erneut...',
+      });
+      return;
+    }
+    res.status(500).json({
+      transient: true,
+      error: 'Serverfehler – bitte kurz warten.',
+    });
+  };
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
@@ -81,44 +109,64 @@ async function bootstrap() {
   });
 
   app.get('/api/leaderboard', async (_req, res) => {
-    const [players, recentMatches] = await Promise.all([
-      getLeaderboardAsync(25),
-      getRecentMatchesAsync(15),
-    ]);
-    res.json({ players, recentMatches });
+    try {
+      const [players, recentMatches] = await Promise.all([
+        getLeaderboardAsync(25),
+        getRecentMatchesAsync(15),
+      ]);
+      res.json({ players, recentMatches });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
   });
 
   app.get('/api/stats/:playerKey', async (req, res) => {
-    const key = String(req.params.playerKey || '').trim();
-    if (!key) {
-      res.status(400).json({ error: 'Ungültiger Spieler-Schlüssel.' });
-      return;
+    try {
+      const key = String(req.params.playerKey || '').trim();
+      if (!key) {
+        res.status(400).json({ error: 'Ungültiger Spieler-Schlüssel.' });
+        return;
+      }
+      res.json({ stats: await getPlayerStatsAsync(key) });
+    } catch (err) {
+      handleRouteError(res, err);
     }
-    res.json({ stats: await getPlayerStatsAsync(key) });
   });
 
   app.get('/api/presets', async (_req, res) => {
-    res.json({ presets: await listSavedPresetsAsync() });
+    try {
+      res.json({ presets: await listSavedPresetsAsync() });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
   });
 
   app.post('/api/presets', async (req, res) => {
-    const { name, settings } = req.body ?? {};
-    if (!name || typeof name !== 'string' || !settings || typeof settings !== 'object') {
-      res.status(400).json({ error: 'Name und Einstellungen sind erforderlich.' });
-      return;
+    try {
+      const { name, settings } = req.body ?? {};
+      if (!name || typeof name !== 'string' || !settings || typeof settings !== 'object') {
+        res.status(400).json({ error: 'Name und Einstellungen sind erforderlich.' });
+        return;
+      }
+      const created = await savePresetAsync(name, settings);
+      res.json({ preset: created });
+    } catch (err) {
+      handleRouteError(res, err);
     }
-    const created = await savePresetAsync(name, settings);
-    res.json({ preset: created });
   });
 
   app.delete('/api/presets/:id', async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isFinite(id)) {
-      res.status(400).json({ error: 'Ungültige Preset-ID.' });
-      return;
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isFinite(id)) {
+        res.status(400).json({ error: 'Ungültige Preset-ID.' });
+        return;
+      }
+      await deletePresetAsync(id);
+      res.json({ ok: true });
+    } catch (err) {
+      handleRouteError(res, err);
     }
-    await deletePresetAsync(id);
-    res.json({ ok: true });
   });
 
   app.post('/api/spellcheck-preview', (req, res) => {
@@ -132,76 +180,90 @@ async function bootstrap() {
 
   // Unified HTTP endpoints sharing live RoomManager state with WebSocket clients
   app.get('/api/game', async (req, res) => {
-    const code = String(req.query.code || '').trim().toUpperCase();
-    const playerId = String(req.query.playerId || '').trim();
-    if (!code || !playerId) {
-      res.status(400).json({ error: 'code und playerId erforderlich.' });
-      return;
-    }
-    const result = await roomManager.getRoomStateHttp(code, playerId);
-    if (result.expired) {
-      res.status(404).json({ expired: true, error: result.reason || 'Raum existiert nicht mehr.' });
-      return;
-    }
-    if (result.kicked) {
-      res.json({ kicked: true, reason: result.reason || 'Du bist nicht mehr im Raum.' });
-      return;
-    }
-    res.json({ state: result.state });
-  });
-
-  app.post('/api/game', async (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const type = String(body.type || '');
-    const playerToken = String(body.playerToken || '').trim();
-
-    if (type === 'create_room') {
-      const state = await roomManager.createRoomHttp(
-        String(body.playerName || 'Spieler 1'),
-        playerToken,
-        body.settings as Partial<RoomSettings> | undefined
-      );
-      res.json({ state });
-      return;
-    }
-
-    if (type === 'join_room') {
-      const result = await roomManager.joinRoomHttp(
-        String(body.roomCode || ''),
-        String(body.playerName || 'Spieler'),
-        playerToken
-      );
-      if (result.error || !result.state) {
-        res.status(404).json({ error: result.error || 'Raum nicht gefunden.' });
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const code = String(req.query.code || '').trim().toUpperCase();
+      const playerId = String(req.query.playerId || '').trim();
+      if (!code || !playerId) {
+        res.status(400).json({ error: 'code und playerId erforderlich.' });
+        return;
+      }
+      const result = await roomManager.getRoomStateHttp(code, playerId);
+      if (result.expired) {
+        res.status(404).json({ expired: true, error: result.reason || 'Raum existiert nicht mehr.' });
+        return;
+      }
+      if (result.kicked) {
+        res.json({ kicked: true, reason: result.reason || 'Du bist nicht mehr im Raum.' });
         return;
       }
       res.json({ state: result.state });
-      return;
+    } catch (err) {
+      handleRouteError(res, err);
     }
+  });
 
-    const roomCode = String(body.roomCode || '').trim().toUpperCase();
-    const outcome = await roomManager.handleActionHttp({
-      roomCode,
-      playerToken,
-      action: body,
-    });
-    if (outcome.left) {
-      res.json({ left: true });
-      return;
+  app.post('/api/game', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const type = String(body.type || '');
+      const playerToken = String(body.playerToken || '').trim();
+
+      if (type === 'create_room') {
+        const state = await roomManager.createRoomHttp(
+          String(body.playerName || 'Spieler 1'),
+          playerToken,
+          body.settings as Partial<RoomSettings> | undefined
+        );
+        res.json({ state });
+        return;
+      }
+
+      if (type === 'join_room') {
+        const result = await roomManager.joinRoomHttp(
+          String(body.roomCode || ''),
+          String(body.playerName || 'Spieler'),
+          playerToken
+        );
+        if (result.error || !result.state) {
+          res.status(404).json({ error: result.error || 'Raum nicht gefunden.' });
+          return;
+        }
+        res.json({ state: result.state });
+        return;
+      }
+
+      const roomCode = String(body.roomCode || '').trim().toUpperCase();
+      const outcome = await roomManager.handleActionHttp({
+        roomCode,
+        playerToken,
+        action: body,
+      });
+      if (outcome.left) {
+        res.json({ left: true });
+        return;
+      }
+      if (outcome.expired) {
+        res.status(404).json({ expired: true, error: outcome.error || 'Raum existiert nicht mehr.' });
+        return;
+      }
+      if (outcome.kicked) {
+        res.json({ kicked: true, reason: outcome.error || 'Du bist nicht mehr im Raum.' });
+        return;
+      }
+      if (outcome.error && !outcome.state) {
+        res.status(400).json({ error: outcome.error });
+        return;
+      }
+      res.json({
+        state: outcome.state,
+        wordFeedback: outcome.wordFeedback,
+        error: outcome.error,
+      });
+    } catch (err) {
+      handleRouteError(res, err);
     }
-    if (outcome.expired) {
-      res.status(404).json({ expired: true, error: outcome.error || 'Raum existiert nicht mehr.' });
-      return;
-    }
-    if (outcome.error && !outcome.state) {
-      res.status(400).json({ error: outcome.error });
-      return;
-    }
-    res.json({
-      state: outcome.state,
-      wordFeedback: outcome.wordFeedback,
-      error: outcome.error,
-    });
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -209,10 +271,12 @@ async function bootstrap() {
     let viteMiddleware: express.RequestHandler | null = null;
     const viteReady = (async () => {
       const { createServer: createViteServer } = await import('vite');
+      const enableHmr = process.env.ENABLE_HMR === 'true';
       const vite = await createViteServer({
         server: {
           middlewareMode: true,
-          hmr: process.env.DISABLE_HMR !== 'true' ? { server } : false,
+          ws: { server },
+          hmr: enableHmr,
         },
         appType: 'spa',
       });

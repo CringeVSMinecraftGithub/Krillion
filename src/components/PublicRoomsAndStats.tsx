@@ -5,6 +5,7 @@ import type {
   PlayerStatsRecord,
   PublicRoomListing,
 } from '../shared/types.ts';
+import { apiUrl } from '../utils/api.ts';
 
 interface PublicRoomsProps {
   playerName: string;
@@ -18,7 +19,7 @@ export const PublicRoomsView: React.FC<PublicRoomsProps> = ({ playerName, onJoin
   const loadRooms = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/rooms');
+      const res = await fetch(apiUrl('/api/rooms'), { cache: 'no-store' });
       const data = await res.json();
       setRooms(Array.isArray(data.rooms) ? data.rooms : []);
     } catch {
@@ -99,8 +100,8 @@ export const LeaderboardView: React.FC<{ playerToken: string }> = ({ playerToken
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/leaderboard').then((r) => r.json()),
-      fetch(`/api/stats/${encodeURIComponent(playerToken)}`).then((r) => r.json()),
+      fetch(apiUrl('/api/leaderboard')).then((r) => r.json()),
+      fetch(apiUrl(`/api/stats/${encodeURIComponent(playerToken)}`)).then((r) => r.json()),
     ])
       .then(([lb, me]) => {
         setPlayers(Array.isArray(lb.players) ? lb.players : []);
@@ -225,7 +226,7 @@ export const SpellcheckLabView: React.FC = () => {
 
   const checkWord = async (wordToCheck: string) => {
     try {
-      const res = await fetch('/api/spellcheck-preview', {
+      const res = await fetch(apiUrl('/api/spellcheck-preview'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ word: wordToCheck }),

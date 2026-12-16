@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
@@ -52,14 +52,18 @@ export default function App() {
   const [emblemBroken, setEmblemBroken] = useState(false);
   const [backdropBroken, setBackdropBroken] = useState(false);
   const [inviteHandled, setInviteHandled] = useState(false);
+  const invitePrefilledRef = useRef(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('room');
     if (roomParam && !inviteHandled) {
       const clean = roomParam.trim().toUpperCase().slice(0, 8);
-      setJoinCodeInput(clean);
-      setTab('play');
+      if (!invitePrefilledRef.current) {
+        invitePrefilledRef.current = true;
+        setJoinCodeInput(clean);
+        setTab('play');
+      }
       if (connected && playerName.trim() && !roomState) {
         setInviteHandled(true);
         joinRoom(clean, playerName.trim());
@@ -84,6 +88,7 @@ export default function App() {
     e.preventDefault();
     const cleanName = nameInput.trim() || 'Spieler';
     setPlayerName(cleanName);
+    setInviteHandled(true);
     joinRoom(joinCodeInput, cleanName);
   };
 
@@ -292,7 +297,10 @@ export default function App() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => joinRoom(joinCodeInput, nameInput.trim() || 'Spieler')}
+                      onClick={() => {
+                        setInviteHandled(true);
+                        joinRoom(joinCodeInput, nameInput.trim() || 'Spieler');
+                      }}
                       className="px-4 py-2 rounded-xl bg-[#00F5D4] text-slate-950 font-extrabold text-xs"
                     >
                       Beitreten

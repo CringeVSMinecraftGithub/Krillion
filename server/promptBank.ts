@@ -76,7 +76,7 @@ const PROMPTS: PromptDefinition[] = [
     rareExamples: ['Albatros', 'Kolibri', 'Zeppelin'],
     commonWords: ['vogel', 'adler', 'taube', 'ente', 'eule', 'spatz', 'möwe', 'schwan', 'papagei', 'fledermaus', 'biene', 'wespe', 'fliege', 'mücke', 'schmetterling', 'flugzeug', 'hubschrauber', 'helikopter', 'rakete', 'ballon', 'drachen'],
     mediumWords: ['falke', 'habicht', 'bussard', 'geier', 'rabe', 'krähe', 'elster', 'amsel', 'drossel', 'schwalbe', 'storch', 'reiher', 'kranich', 'flamingo', 'pelikan', 'hummel', 'hornisse', 'libelle', 'motte', 'maikäfer', 'marienkäfer', 'glühwürmchen', 'heißluftballon', 'zeppelin', 'drohne', 'segelflugzeug', 'gleitschirm', 'fallschirm', 'frisbee', 'bumerang'],
-    rareWords: ['kolibri', 'albatros', 'tukan', 'kakadu', 'eisvogel', 'specht', 'kuckuck', 'nachtigall', 'rotkehlchen', 'flughund', 'gleithörnchen', 'fliegender fisch', 'luftschiff', 'raumschiff', 'raumfähre', 'paperflieger', 'papierflieger', 'pfeil'],
+    rareWords: ['kolibri', 'albatros', 'tukan', 'kakadu', 'eisvogel', 'specht', 'kuckuck', 'nachtigall', 'rotkehlchen', 'flughund', 'gleithörnchen', 'fliegender fisch', 'luftschiff', 'raumschiff', 'raumfähre', 'papierflieger', 'pfeil'],
     krillionWords: ['wanderalbatros', 'mauersegler', 'turmfalke', 'schneeeule', 'pelikan', 'fregattvogel', 'kondor', 'marabu', 'ibis', 'trappe', 'gyrocopter', 'tragschrauber'],
     compoundHeads: ['vogel', 'adler', 'falke', 'eule', 'ente', 'gans', 'taube', 'möwe', 'falter', 'fliege', 'mücke', 'biene', 'wespe', 'flugzeug', 'ballon', 'schiff', 'flieger', 'drachen'],
   },
@@ -124,7 +124,7 @@ const PROMPTS: PromptDefinition[] = [
     commonExamples: ['Hamburg', 'Augsburg', 'Salzburg'],
     rareExamples: ['Quedlinburg', 'Aschaffenburg', 'Lüneburg'],
     commonWords: ['hamburg', 'augsburg', 'salzburg', 'duisburg', 'freiburg', 'würzburg', 'magdeburg', 'regensburg', 'wolfsburg', 'luxemburg'],
-    mediumWords: ['oldenburg', 'lüneburg', 'flensburg', 'brandenburg', 'marburg', 'coburg', 'offenburg', 'rothenburg', 'naumburg', 'aschaffenburg', 'quedlinburg', 'straßburg', 'petersburg', 'edinburgh', 'johannesburg', 'göteborg'],
+    mediumWords: ['oldenburg', 'lüneburg', 'flensburg', 'brandenburg', 'marburg', 'coburg', 'offenburg', 'rothenburg', 'naumburg', 'aschaffenburg', 'quedlinburg', 'straßburg', 'petersburg', 'johannesburg'],
     rareWords: ['neubrandenburg', 'siegburg', 'homburg', 'limburg', 'wasserburg', 'lauenburg', 'bitburg', 'nienburg', 'dillenburg', 'merseburg', 'weißenburg', 'oranienburg', 'blankenburg', 'klosterneuburg', 'wartburg', 'marienburg'],
     structuralCheck: (word, analysis) => {
       if (!word.toLowerCase().endsWith('burg') || word.length < 6) {
@@ -144,8 +144,8 @@ const PROMPTS: PromptDefinition[] = [
     commonExamples: ['Tokio', 'Oslo', 'Kairo'],
     rareExamples: ['Quito', 'Bilbao', 'Sapporo'],
     commonWords: ['tokio', 'oslo', 'kairo', 'chicago', 'toronto', 'porto', 'monaco'],
-    mediumWords: ['kyoto', 'osaka', 'sapporo', 'palermo', 'bilbao', 'quito', 'santiago', 'montevideo', 'sacramento', 'orlando', 'toledo', 'oviedo', 'como', 'trento', 'rimini', 'taranto'],
-    rareWords: ['aleppo', 'bamako', 'maputo', 'rosario', 'salerno', 'livorno', 'pesaro', 'treviso', 'grosseto', 'brindisi', 'vigo', 'lugo', 'faro', 'funchal', 'hiroshima', 'nagano', 'fukuoka', 'kobe', 'matsumoto', 'kanazawa'],
+    mediumWords: ['kyoto', 'osaka', 'sapporo', 'palermo', 'bilbao', 'quito', 'santiago', 'montevideo', 'sacramento', 'orlando', 'toledo', 'oviedo', 'como', 'trento', 'taranto'],
+    rareWords: ['aleppo', 'bamako', 'maputo', 'rosario', 'salerno', 'livorno', 'pesaro', 'treviso', 'grosseto', 'vigo', 'lugo', 'faro', 'nagano', 'matsumoto', 'reno', 'acapulco'],
     structuralCheck: (word, analysis) => {
       if (!word.toLowerCase().endsWith('o') || word.length < 3) {
         return { ok: false, reason: `„${word}“ endet nicht auf „o“.` };
@@ -263,7 +263,7 @@ const PROMPTS: PromptDefinition[] = [
     commonExamples: ['Messer', 'Gabel', 'Topf', 'Pfanne', 'Herd'],
     rareExamples: ['Nudelholz', 'Knoblauchpresse', 'Pürierstab'],
     commonWords: ['messer', 'gabel', 'löffel', 'teller', 'tasse', 'glas', 'topf', 'pfanne', 'herd', 'ofen', 'backofen', 'kühlschrank', 'spüle', 'spülmaschine', 'mikrowelle', 'toaster', 'wasserkocher', 'kaffeemaschine', 'schneidebrett', 'schüssel', 'sieb', 'tisch', 'stuhl'],
-    mediumWords: ['kochtopf', 'bratpfanne', 'wok', 'auflaufform', 'backblech', 'backpapier', 'alufolie', 'frischhaltefolie', 'küchenrolle', 'geschirrtuch', 'spülschwamm', 'spülmittel', 'korkenzieher', 'flaschenöffner', 'dosenöffner', 'schäler', 'sparsam', 'sparschäler', 'reibe', 'käsereibe', 'schneebesen', 'kochlöffel', 'pfannenwender', 'schöpfkelle', 'suppenkelle', 'nudelholz', 'teigrolle', 'messbecher', 'küchenwaage', 'mixer', 'pürierstab', 'handrührgerät', 'dunstabzugshaube', 'gefrierschrank'],
+    mediumWords: ['kochtopf', 'bratpfanne', 'wok', 'auflaufform', 'backblech', 'backpapier', 'alufolie', 'frischhaltefolie', 'küchenrolle', 'geschirrtuch', 'spülschwamm', 'spülmittel', 'korkenzieher', 'flaschenöffner', 'dosenöffner', 'schäler', 'sparschäler', 'reibe', 'käsereibe', 'schneebesen', 'kochlöffel', 'pfannenwender', 'schöpfkelle', 'suppenkelle', 'nudelholz', 'teigrolle', 'messbecher', 'küchenwaage', 'mixer', 'pürierstab', 'handrührgerät', 'dunstabzugshaube', 'gefrierschrank'],
     rareWords: ['knoblauchpresse', 'zitronenpresse', 'salatschleuder', 'teigschaber', 'fleischklopfer', 'kartoffelstampfer', 'eierschneider', 'pizzaroller', 'pizzaschneider', 'espressokocher', 'siebträger', 'milchaufschäumer', 'reiskocher', 'heißluftfritteuse', 'kontaktgrill', 'waffeleisen', 'sandwichmaker', 'mörser', 'stößel', 'thermometer'],
     krillionWords: ['spätzlepresse', 'passiermühle', 'flotte lotte', 'kugelausstecher', 'tortenheber', 'gebäckzange', 'tranchiermesser', 'brotkasten', 'gewürzregal', 'untersetzer'],
     compoundHeads: ['messer', 'löffel', 'gabel', 'topf', 'pfanne', 'maschine', 'kocher', 'brett', 'schüssel', 'tuch', 'waage', 'presse', 'schneider', 'reibe', 'sieb', 'becher'],
@@ -296,7 +296,7 @@ const PROMPTS: PromptDefinition[] = [
     rareExamples: ['Anorak', 'Korsett', 'Latzhose'],
     commonWords: ['hose', 'jeans', 't-shirt', 'shirt', 'hemd', 'bluse', 'pullover', 'pulli', 'hoodie', 'jacke', 'mantel', 'kleid', 'rock', 'socke', 'socken', 'strumpf', 'schuh', 'schuhe', 'sneaker', 'stiefel', 'mütze', 'hut', 'kappe', 'schal', 'handschuh', 'unterhose', 'unterhemd', 'schlafanzug', 'pyjama'],
     mediumWords: ['strickjacke', 'cardigan', 'weste', 'sakko', 'anzug', 'blazer', 'kostüm', 'badehose', 'badeanzug', 'bikini', 'regenjacke', 'winterjacke', 'daunenjacke', 'trenchcoat', 'parka', 'jogginghose', 'leggings', 'shorts', 'kurze hose', 'sweatshirt', 'poloshirt', 'rollkragenpullover', 'strumpfhose', 'sandalen', 'flip-flops', 'hausschuhe', 'wanderschuhe', 'krawatte', 'fliege', 'gürtel', 'cap', 'basecap', 'stirnband'],
-    rareWords: ['anorak', 'blouson', 'overall', 'jumpsuit', 'latzhose', 'lederhose', 'dirndl', 'kimono', 'poncho', 'cape', 'bolero', 'tunik', 'tunika', 'korsett', 'mieder', 'smoking', 'frack', 'bademantel', 'nachthemd', 'stulpen', 'gamachen', 'gamaschen', 'mokassins', 'espadrilles', 'clog', 'clogs', 'ballettröckchen'],
+    rareWords: ['anorak', 'blouson', 'overall', 'jumpsuit', 'latzhose', 'lederhose', 'dirndl', 'kimono', 'poncho', 'cape', 'bolero', 'tunika', 'korsett', 'mieder', 'smoking', 'frack', 'bademantel', 'nachthemd', 'stulpen', 'gamaschen', 'mokassins', 'espadrilles', 'clog', 'clogs', 'ballettröckchen'],
     krillionWords: ['knickerbocker', 'bundfaltenhose', 'schlaghose', 'lodenmantel', 'dufflecoat', 'stola', 'schärpe', 'manschettenknopf', 'hosenträger', 'schlafmütze', 'baskenmütze'],
     compoundHeads: ['hose', 'jacke', 'mantel', 'hemd', 'shirt', 'pullover', 'kleid', 'rock', 'schuh', 'schuhe', 'stiefel', 'mütze', 'socken', 'anzug'],
   },
@@ -372,7 +372,7 @@ const PROMPTS: PromptDefinition[] = [
     commonExamples: ['Arzt', 'Lehrer', 'Koch', 'Polizist', 'Bäcker'],
     rareExamples: ['Steinmetz', 'Goldschmied', 'Sommelier'],
     commonWords: ['arzt', 'ärztin', 'lehrer', 'lehrerin', 'koch', 'köchin', 'polizist', 'polizistin', 'feuerwehrmann', 'bäcker', 'metzger', 'fleischer', 'maler', 'tischler', 'schreiner', 'elektriker', 'mechaniker', 'friseur', 'friseurin', 'pilot', 'soldat', 'krankenpfleger', 'krankenschwester', 'anwalt', 'richter', 'programmierer', 'entwickler', 'architekt', 'bauarbeiter', 'verkäufer'],
-    mediumWords: ['zahnarzt', 'tierarzt', 'chirurg', 'apotheker', 'ingeniuer', 'ingenieur', 'designer', 'grafiker', 'fotograf', 'journalist', 'autor', 'schriftsteller', 'musiker', 'schauspieler', 'regisseur', 'sänger', 'tänzer', 'gärtner', 'florist', 'landwirt', 'bauer', 'förster', 'jäger', 'fischer', 'kapitän', 'matrose', 'schaffner', 'lokführer', 'busfahrer', 'taxifahrer', 'postbote', 'briefträger', 'klempner', 'dachdecker', 'maurer', 'schlosser', 'schweißer', 'zimmermann', 'steuerberater', 'buchhalter', 'bankkaufmann', 'makler', 'erzieher', 'erzieherin'],
+    mediumWords: ['zahnarzt', 'tierarzt', 'chirurg', 'apotheker', 'ingenieur', 'designer', 'grafiker', 'fotograf', 'journalist', 'autor', 'schriftsteller', 'musiker', 'schauspieler', 'regisseur', 'sänger', 'tänzer', 'gärtner', 'florist', 'landwirt', 'bauer', 'förster', 'jäger', 'fischer', 'kapitän', 'matrose', 'schaffner', 'lokführer', 'busfahrer', 'taxifahrer', 'postbote', 'briefträger', 'klempner', 'dachdecker', 'maurer', 'schlosser', 'schweißer', 'zimmermann', 'steuerberater', 'buchhalter', 'bankkaufmann', 'makler', 'erzieher', 'erzieherin'],
     rareWords: ['steinmetz', 'goldschmied', 'uhrmacher', 'optiker', 'hörakustiker', 'orthopäde', 'physiotherapeut', 'ergotherapeut', 'logopäde', 'psychologe', 'therapeut', 'notar', 'gerichtsvollzieher', 'zöllner', 'lotse', 'fluglotse', 'dolmetscher', 'übersetzer', 'bibliothekar', 'archivar', 'kurator', 'restaurator', 'buchbinder', 'glasbläser', 'töpfer', 'schmied', 'kürschner', 'schneider', 'modedesigner', 'sommelier', 'barista', 'konditor', 'chocolatier'],
     krillionWords: ['geigenbauer', 'orgelbauer', 'schornsteinfeger', 'brunnenbauer', 'gerüstbauer', 'glaser', 'stuckateur', 'kältetechniker', 'mechatroniker', 'biochemiker', 'astrophysiker', 'kriminologe', 'paläontologe', 'kartograf'],
     compoundHeads: ['arzt', 'ärztin', 'lehrer', 'lehrerin', 'bauer', 'macher', 'meister', 'techniker', 'pfleger', 'fahrer', 'berater', 'manager', 'designer', 'ingenieur', 'arbeiter', 'kaufmann', 'frau', 'mann'],
@@ -447,7 +447,7 @@ const PROMPTS: PromptDefinition[] = [
     requireNoun: true,
     commonExamples: ['Fußball', 'Tennis', 'Schwimmen', 'Basketball'],
     rareExamples: ['Curling', 'Biathlon', 'Squash'],
-    commonWords: ['fußball', 'tennis', 'basketball', 'handball', 'volleyball', 'schwimmen', 'laufen', 'joggen', 'leichtathletik', 'turnen', 'boxen', 'judo', 'karate', 'radfahren', 'reiten', 'ski', 'skifahren', 'snowboard', 'eishockey', 'golf', 'tischtennis', 'badminton', 'turnen', 'tanzen', 'klettern'],
+    commonWords: ['fußball', 'tennis', 'basketball', 'handball', 'volleyball', 'schwimmen', 'laufen', 'joggen', 'leichtathletik', 'turnen', 'boxen', 'judo', 'karate', 'radfahren', 'reiten', 'ski', 'skifahren', 'snowboard', 'eishockey', 'golf', 'tischtennis', 'badminton', 'tanzen', 'klettern'],
     mediumWords: ['baseball', 'football', 'rugby', 'cricket', 'hockey', 'wasserball', 'beachvolleyball', 'fechten', 'ringen', 'taekwondo', 'kickboxen', 'mma', 'rudern', 'kanu', 'kajak', 'segeln', 'surfen', 'windsurfen', 'kitesurfen', 'tauchen', 'skaten', 'skateboarding', 'biathlon', 'langlauf', 'skispringen', 'eiskunstlauf', 'eisschnelllauf', 'rodeln', 'bob', 'bouldern', 'triathlon', 'marathon', 'bogenschießen', 'schießen', 'gewichtheben', 'darts', 'billard', 'snooker', 'bowling', 'kegeln', 'schach'],
     rareWords: ['squash', 'padel', 'curling', 'lacrosse', 'polo', 'wasserpolo', 'synchronschwimmen', 'turmspringen', 'trampolin', 'dressurreiten', 'springreiten', 'speerwurf', 'diskuswurf', 'hammerwurf', 'kugelstoßen', 'hochsprung', 'weitsprung', 'stabhochsprung', 'zehnkampf', 'siebenkampf', 'skeleton', 'parkour', 'crossfit', 'calisthenics'],
     compoundHeads: ['ball', 'sport', 'laufen', 'lauf', 'sprung', 'wurf', 'schwimmen', 'reiten', 'fahren', 'boxen', 'hockey', 'ski', 'turnen'],
@@ -493,7 +493,7 @@ const PROMPTS: PromptDefinition[] = [
     requireNoun: true,
     commonExamples: ['Baum', 'Blume', 'Pilz', 'Moos', 'Stein'],
     rareExamples: ['Farn', 'Lichtung', 'Brennnessel'],
-    commonWords: ['baum', 'wald', 'strauch', 'busch', 'blume', 'gras', 'wiese', 'blatt', 'blätter', 'ast', 'zweig', 'stamm', 'wurzel', 'rinde', 'moos', 'pilz', 'stein', 'fels', 'felsen', 'berg', 'hügel', 'tal', 'fluss', 'bach', 'see', 'teich', 'wasserfall', 'erde', 'sand', 'erde'],
+    commonWords: ['baum', 'wald', 'strauch', 'busch', 'blume', 'gras', 'wiese', 'blatt', 'blätter', 'ast', 'zweig', 'stamm', 'wurzel', 'rinde', 'moos', 'pilz', 'stein', 'fels', 'felsen', 'berg', 'hügel', 'tal', 'fluss', 'bach', 'see', 'teich', 'wasserfall', 'erde', 'sand'],
     mediumWords: ['eiche', 'buche', 'birke', 'tanne', 'fichte', 'kiefer', 'ahorn', 'linde', 'weide', 'kastanie', 'palme', 'farn', 'efeu', 'brennnessel', 'löwenzahn', 'gänseblümchen', 'klee', 'distel', 'schilf', 'brombeere', 'himbeere', 'heidelbeere', 'waldbeere', 'tannenzapfen', 'eichel', 'lichtung', 'pfad', 'wanderweg', 'quelle', 'höhle', 'schlucht', 'moor', 'sumpf'],
     rareWords: ['flechte', 'harz', 'bernstein', 'buchenwald', 'mischwald', 'nadelwald', 'laubbaum', 'nadelbaum', 'unterholz', 'dickicht', 'wurzelwerk', 'schachtelhalm', 'bambus', 'steppe', 'tundra', 'gletscher', 'moräne', 'kies', 'granit', 'basalt'],
     compoundHeads: ['baum', 'wald', 'blume', 'pilz', 'blatt', 'stein', 'beere', 'gras', 'moos', 'bach', 'fluss', 'berg', 'weg'],
@@ -889,7 +889,7 @@ export async function validateWordForPrompt(
     };
   }
 
-  const normalized = analysis.normalizedWord;
+  let normalized = analysis.normalizedWord;
   const lower = normalized.toLowerCase();
 
   // Check Umlaut & ß rule AFTER obvious correction (so e.g. Strasse -> Straße is checked accurately)
@@ -918,15 +918,21 @@ export async function validateWordForPrompt(
   }
 
   if (prompt.requireNoun && !analysis.isCustomWord && !/^[A-ZÄÖÜ]/.test(normalized)) {
-    return {
-      accepted: false,
-      word: trimmed,
-      normalizedWord: normalized,
-      rarityTier: 'ungueltig',
-      points: 0,
-      depthMeters: 0,
-      reason: 'Hier wird ein großgeschriebenes Substantiv gesucht.',
-    };
+    const capitalized = normalized.charAt(0).toUpperCase() + normalized.slice(1);
+    const inPrefer = preferWords.some((pw) => pw.toLowerCase() === lower);
+    if (inPrefer || germanDict.isExactWord(capitalized)) {
+      normalized = capitalized;
+    } else {
+      return {
+        accepted: false,
+        word: trimmed,
+        normalizedWord: normalized,
+        rarityTier: 'ungueltig',
+        points: 0,
+        depthMeters: 0,
+        reason: 'Hier wird ein großgeschriebenes Substantiv gesucht.',
+      };
+    }
   }
 
   if (analysis.isCustomWord) {

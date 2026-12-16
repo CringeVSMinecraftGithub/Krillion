@@ -91,6 +91,20 @@ export const GameArena: React.FC<GameArenaProps> = ({
     if (me?.name) setNameEdit(me.name);
   }, [me?.name]);
 
+  useEffect(() => {
+    if (room.phase === 'LOBBY') {
+      prevTurnNumberRef.current = 0;
+      prevEventIdRef.current = 0;
+      lastTickSecRef.current = null;
+    }
+  }, [room.phase, room.code]);
+
+  useEffect(() => {
+    prevTurnNumberRef.current = 0;
+    prevEventIdRef.current = 0;
+    lastTickSecRef.current = null;
+  }, [room.code]);
+
   // Smooth 50ms timer tick for live turn bar
   useEffect(() => {
     if (room.phase !== 'COUNTDOWN' && room.phase !== 'PLAYING') return;
@@ -142,6 +156,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
   const syncedNow = nowMs + serverOffsetMs;
   const activeEndsAt = room.turnEndsAt ?? room.roundEndsAt;
+  const hasActiveDeadline =
+    (room.phase === 'PLAYING' && Boolean(activeEndsAt)) ||
+    (room.phase === 'COUNTDOWN' && Boolean(room.countdownEndsAt));
 
   const remainingMs =
     room.phase === 'PLAYING' && activeEndsAt
@@ -156,8 +173,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
   // Safeguard: never allow timer to stay frozen at 0.0s if a WS state packet was delayed
   useEffect(() => {
-    if (room.phase !== 'PLAYING' && room.phase !== 'COUNTDOWN') return;
-    if (!isTimerAtZero) return;
+    if (!hasActiveDeadline || !isTimerAtZero) return;
 
     const initialSync = window.setTimeout(() => {
       onSendMessage({ type: 'sync_state' });
@@ -170,7 +186,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       window.clearTimeout(initialSync);
       window.clearInterval(repeatSync);
     };
-  }, [room.phase, room.turnNumber, room.currentRound, isTimerAtZero, onSendMessage]);
+  }, [hasActiveDeadline, room.phase, room.turnNumber, room.currentRound, isTimerAtZero, onSendMessage]);
 
   const remainingSec = Math.ceil(remainingMs / 1000);
   const remainingFormatted = (remainingMs / 1000).toFixed(1);
@@ -960,7 +976,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
             ) : me?.eliminated ? (
               <div className="rounded-2xl bg-[#FF2A85]/10 border border-[#FF2A85]/30 p-4 flex items-center gap-3 text-sm text-rose-200">
                 <Skull className="w-5 h-5 text-[#FF2A85]" />
-                <span>Keine Leben mehr – du schaust zu.</span>
+                <span>
+                  {me.lives > 0
+                    ? 'Du schaust diese Runde zu.'
+                    : 'Keine Leben mehr – du schaust zu.'}
+                </span>
               </div>
             ) : isMyTurn ? (
               <motion.form

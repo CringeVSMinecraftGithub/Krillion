@@ -10,6 +10,7 @@ import {
   type UmlautPolicy,
   type WordComplexity,
 } from '../shared/types.ts';
+import { apiUrl } from '../utils/api.ts';
 
 interface LobbySettingsPanelProps {
   settings: RoomSettings;
@@ -54,7 +55,7 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
   }, [settings.customPrompts]);
 
   useEffect(() => {
-    fetch('/api/presets')
+    fetch(apiUrl('/api/presets'))
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d.presets)) setPresets(d.presets);
@@ -104,7 +105,7 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
     const clean = presetName.trim();
     if (!clean) return;
     try {
-      const res = await fetch('/api/presets', {
+      const res = await fetch(apiUrl('/api/presets'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: clean, settings }),
@@ -122,7 +123,7 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
 
   const handleDeletePreset = async (id: number) => {
     try {
-      await fetch(`/api/presets/${id}`, { method: 'DELETE' });
+      await fetch(apiUrl(`/api/presets/${id}`), { method: 'DELETE' });
       setPresets((prev) => prev.filter((p) => p.id !== id));
     } catch {}
   };

@@ -252,6 +252,7 @@ export interface RoomStatePayload {
   lastRoundSummary?: RoundSummaryPayload;
   gameWinner?: PlayerInfo;
   serverTime: number;
+  stateVersion?: number;
 }
 
 export interface PublicRoomListing {

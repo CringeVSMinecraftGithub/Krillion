@@ -1,5 +1,34 @@
-import dict from 'dictionary-de';
+import fs from 'fs';
+import { createRequire } from 'module';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import nspell from 'nspell';
+
+function loadDictionaryDeSync(): { aff: Buffer; dic: Buffer } {
+  const candidates: string[] = [
+    path.resolve(process.cwd(), 'node_modules', 'dictionary-de'),
+  ];
+  try {
+    const resolved = (import.meta as { resolve?: (id: string) => string }).resolve?.('dictionary-de');
+    if (resolved) candidates.unshift(path.dirname(fileURLToPath(resolved)));
+  } catch {}
+  try {
+    const req = createRequire(import.meta.url);
+    candidates.push(path.dirname(req.resolve('dictionary-de')));
+  } catch {}
+
+  for (const dir of candidates) {
+    const affPath = path.join(dir, 'index.aff');
+    const dicPath = path.join(dir, 'index.dic');
+    if (fs.existsSync(affPath) && fs.existsSync(dicPath)) {
+      return {
+        aff: fs.readFileSync(affPath),
+        dic: fs.readFileSync(dicPath),
+      };
+    }
+  }
+  throw new Error('Deutsches Wörterbuch (dictionary-de) wurde nicht gefunden.');
+}
 
 export interface DictionaryAnalysis {
   isValidWord: boolean;
@@ -137,6 +166,7 @@ class GermanDictionaryEngine {
 
   private ensureInitialized(): ReturnType<typeof nspell> {
     if (!this.initialized || !this.spell) {
+      const dict = loadDictionaryDeSync();
       this.spell = nspell(dict);
       for (const w of SUPPLEMENTAL_GERMAN_WORDS) {
         this.spell.add(w);
@@ -152,6 +182,10 @@ class GermanDictionaryEngine {
     this.ensureInitialized();
   }
 
+  public isExactWord(token: string): boolean {
+    return this.isSingleTokenValid(token);
+  }
+
   private isSingleTokenValid(token: string): boolean {
     const spell = this.ensureInitialized();
     if (this.supplementalSet.has(token)) return true;
@@ -164,7 +198,9 @@ class GermanDictionaryEngine {
   }
 
   private isValidGermanChars(word: string): boolean {
-    return /^[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*$/.test(word);
+    return /^[A-Za-zÄÖÜäöüßéèêàâôûíóúÉÈÊÀÂÔÛÍÓÚ]+(?:-[A-Za-zÄÖÜäöüßéèêàâôûíóúÉÈÊÀÂÔÛÍÓÚ]+)*$/.test(
+      word
+    );
   }
 
   public decomposeCompound(word: string, depth = 0): string[] | null {
@@ -384,6 +420,32 @@ class GermanDictionaryEngine {
         estimatedBaseRarity: 75,
         explanation: 'Eigenes Wort akzeptiert.',
       };
+    }
+
+    // Exact curated prompt-list match (supports multi-word, accented & alphanumeric entries like "San Marino", "Crème fraîche", "3D-Drucker")
+    if (preferWords && preferWords.length > 0) {
+      const collapsedLower = trimmed.replace(/\s+/g, ' ').toLowerCase();
+      const prefExact = preferWords.find((pw) => pw.trim().toLowerCase() === collapsedLower);
+      if (prefExact) {
+        const display =
+          this.supplementalLowerMap.get(collapsedLower) ??
+          prefExact
+            .trim()
+            .split(' ')
+            .map((part, idx) => (idx === 0 ? this.capitalizeFirst(part) : part))
+            .join(' ');
+        return {
+          isValidWord: true,
+          normalizedWord: display,
+          exactMatch: true,
+          isCompound: display.includes('-') || display.includes(' '),
+          isCustomWord: false,
+          caseMismatchOnly: false,
+          suggestions: [],
+          estimatedBaseRarity: this.estimateBaseRarity(display, false, 1),
+          explanation: 'Gültiger Begriff bestätigt.',
+        };
+      }
     }
 
     if (!this.isValidGermanChars(trimmed)) {
