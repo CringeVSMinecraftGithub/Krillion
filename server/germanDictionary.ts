@@ -142,6 +142,35 @@ const SUPPLEMENTAL_GERMAN_WORDS: string[] = [
   'Google', 'Amazon', 'Wikipedia', 'PayPal', 'Telegram', 'Reddit', 'Twitch', 'Pinterest',
   'Mercedes-Benz', 'Volkswagen', 'Porsche', 'Ferrari', 'Lamborghini', 'Toyota', 'Hyundai',
   'Edeka', 'Rewe', 'Aldi', 'Lidl', 'Kaufland', 'Netto', 'Rossmann', 'IKEA', 'MediaMarkt',
+  // Häufige Alltagskomposita (die dictionary-de über COMPOUNDRULE-Flags abbildet)
+  'Hochhaus', 'Wohnhaus', 'Gasthaus', 'Parkhaus', 'Schulhaus', 'Bauernhaus', 'Reihenhaus',
+  'Stadthaus', 'Landhaus', 'Ferienhaus', 'Gartenhaus', 'Treppenhaus', 'Krankenhaus', 'Baumhaus',
+  'Kaufhaus', 'Vogelhaus', 'Autohaus', 'Rathaus', 'Gewächshaus', 'Hundehütte', 'Hausarzt',
+  'Hauswand', 'Hausdach', 'Hausnummer', 'Hausarbeit', 'Hausmeister', 'Haustür', 'Haustier',
+  'Hausaufgabe', 'Hausaufgaben', 'Hausschuh', 'Hausschuhe', 'Hausboot', 'Hausapotheke', 'Hausflur',
+  'Wasserhahn', 'Wasserglas', 'Wasserkraft', 'Wasserbett', 'Wasserfall', 'Wasserflasche',
+  'Trinkwasser', 'Regenwasser', 'Wasserstoff', 'Mundwasser', 'Mineralwasser', 'Leitungswasser',
+  'Meerwasser', 'Salzwasser', 'Süßwasser', 'Abwasser', 'Hochwasser', 'Grundwasser', 'Sprudelwasser',
+  'Sonnenschein', 'Sonnenuntergang', 'Sonnenaufgang', 'Sonnenblume', 'Sonnenbrand', 'Sonnenhut',
+  'Sonnenstrahl', 'Sonnenbrille', 'Sonnenschirm', 'Sonnenfinsternis', 'Mondschein', 'Mondlandung',
+  'Mondlicht', 'Mondsichel', 'Vollmond', 'Halbmond', 'Neumond',
+  'Handbremse', 'Handgepäck', 'Handfläche', 'Handzeichen', 'Handbuch', 'Handarbeit', 'Handschuh',
+  'Handschuhe', 'Handtasche', 'Handball', 'Handgelenk', 'Handynummer', 'Handyladekabel',
+  'Flughafen', 'Kindergarten', 'Autobahn', 'Bahnhof', 'Hauptbahnhof', 'Bushaltestelle', 'Flugticket',
+  'Krankenwagen', 'Feuerwehrauto', 'Polizeiauto', 'Rettungswagen', 'Rettungsdienst', 'Notaufnahme',
+  'Supermarkt', 'Wochenmarkt', 'Flohmarkt', 'Baumarkt', 'Drogeriemarkt', 'Regenjacke', 'Badehose',
+  'Wanderschuhe', 'Schlüsselbund', 'Krankenschwester', 'Freundschaftsband', 'Zahnarztstuhl',
+  'Frühlingsblüte', 'Geburtstagskuchen', 'Weihnachtsbaum', 'Geschwindigkeitsbegrenzung',
+  'Wurstbrot', 'Käsebrot', 'Schinkenbrot', 'Salamibrot', 'Honigbrot', 'Marmeladenbrot', 'Nutellabrot',
+  'Brotbelag', 'Brotaufstrich', 'Kaffeetasse', 'Teetasse', 'Saftglas', 'Trinkglas', 'Marmeladenglas',
+  'Honigglas', 'Frühstückstisch', 'Frühstücksbrettchen', 'Eierbecher', 'Butterdose', 'Zuckerdose',
+  'Brotkorb', 'Kaffeekanne', 'Teekanne', 'Müslischale', 'Fleischwurst', 'Jagdwurst', 'Bierschinken',
+  'Kochschinken', 'Rohschinken', 'Lachsschinken', 'Geflügelwurst', 'Streichwurst', 'Kalbsleberwurst',
+  'Zwiebelmett', 'Graubrot', 'Bauernbrot', 'Roggenbrot', 'Mehrkornbrot', 'Körnerbrötchen',
+  'Sesambrötchen', 'Mohnbrötchen', 'Laugenbrötchen', 'Käsestange', 'Erdbeermarmelade',
+  'Himbeermarmelade', 'Aprikosenmarmelade', 'Kirschmarmelade', 'Orangenmarmelade', 'Pflaumenmus',
+  'Blütenhonig', 'Waldhonig', 'Hafermilch', 'Sojamilch', 'Mandelmilch', 'Kaffeesahne', 'Kondensmilch',
+  'Knackwurst', 'Hackwurst', 'Mettwurst', 'Blutwurst', 'Leberwurst', 'Teewurst', 'Weißwurst',
 ];
 
 const COMMON_WORDS_SET = new Set<string>([
@@ -181,6 +210,11 @@ const TITLE_GLUE_WORDS = new Set<string>([
 const LEADING_ARTICLES_RE = /^(der|die|das|ein|eine|the|a|an)\s+/i;
 
 const FUGENLAUTE = ['', 's', 'es', 'n', 'en', 'e', 'er', 'ens'];
+const DE_ALPHA = 'abcdefghijklmnopqrstuvwxyzäöüß';
+const BLOCKED_TROLL_PREFIXES = [
+  'kack', 'scheiß', 'scheiss', 'arsch', 'fick', 'kotz', 'piss', 'fotz', 'furz',
+  'popel', 'huren', 'wichs', 'pipi', 'pups', 'dreck', 'rotz', 'schiss',
+];
 
 export function normalizeWhitespace(s: string): string {
   return s.trim().replace(/\s+/g, ' ');
@@ -398,12 +432,45 @@ class GermanDictionaryEngine {
   private initialized = false;
   private supplementalSet: Set<string>;
   private supplementalLowerMap: Map<string, string>;
+  private knownExactSet: Set<string>;
+  private knownLowerMap: Map<string, string>;
   private compoundCache: Map<string, string[] | null>;
 
   constructor() {
     this.supplementalSet = new Set();
     this.supplementalLowerMap = new Map();
+    this.knownExactSet = new Set();
+    this.knownLowerMap = new Map();
     this.compoundCache = new Map();
+    for (const w of SUPPLEMENTAL_GERMAN_WORDS) {
+      this.supplementalSet.add(w);
+      const low = w.toLowerCase();
+      if (!this.supplementalLowerMap.has(low)) {
+        this.supplementalLowerMap.set(low, w);
+      }
+    }
+  }
+
+  public registerKnownWords(words: Iterable<string>): void {
+    for (const raw of words) {
+      const cleaned = normalizeWhitespace(raw);
+      if (cleaned.length < 2 || cleaned.includes(' ')) continue;
+      if (!this.isValidSingleChars(cleaned)) continue;
+      const lower = cleaned.toLowerCase();
+      if (this.supplementalLowerMap.has(lower)) continue;
+      const canonical = /[A-ZÄÖÜ]/.test(cleaned) ? cleaned : formatDisplayPhrase(cleaned);
+      if (!this.knownLowerMap.has(lower)) {
+        this.knownLowerMap.set(lower, canonical);
+        this.knownExactSet.add(canonical);
+      } else if (/[A-ZÄÖÜ]/.test(cleaned)) {
+        this.knownExactSet.add(cleaned);
+      }
+    }
+  }
+
+  private hasTrollPrefix(lower: string): boolean {
+    if (lower.length < 5) return false;
+    return BLOCKED_TROLL_PREFIXES.some((prefix) => lower.startsWith(prefix));
   }
 
   private ensureInitialized(): ReturnType<typeof nspell> {
@@ -412,8 +479,6 @@ class GermanDictionaryEngine {
       this.spell = nspell(dict);
       for (const w of SUPPLEMENTAL_GERMAN_WORDS) {
         this.spell.add(w);
-        this.supplementalSet.add(w);
-        this.supplementalLowerMap.set(w.toLowerCase(), w);
       }
       this.initialized = true;
     }
@@ -425,13 +490,87 @@ class GermanDictionaryEngine {
   }
 
   public isExactWord(token: string): boolean {
+    if (this.supplementalSet.has(token) || this.knownExactSet.has(token)) return true;
+    const low = token.toLowerCase();
+    if (this.supplementalLowerMap.has(low) || this.knownLowerMap.has(low)) return true;
     return this.isSingleTokenValid(token);
   }
 
   private isSingleTokenValid(token: string): boolean {
-    const spell = this.ensureInitialized();
     if (this.supplementalSet.has(token)) return true;
+    if (this.knownExactSet.has(token)) return true;
+    const spell = this.ensureInitialized();
     return spell.correct(token);
+  }
+
+  private isFastKnownToken(token: string): string | undefined {
+    const low = token.toLowerCase();
+    return this.supplementalLowerMap.get(low) ?? this.knownLowerMap.get(low);
+  }
+
+  private findFastDictEdit1(word: string, maxResults: number): string[] {
+    const lower = word.toLowerCase();
+    if (lower.length < 3 || lower.length > 24 || maxResults <= 0) return [];
+    const spell = this.ensureInitialized();
+    const found = new Map<string, string>();
+
+    const check = (cand: string): boolean => {
+      if (cand.length < 2 || cand === lower || found.has(cand)) return false;
+      const supp = this.supplementalLowerMap.get(cand);
+      if (supp) {
+        found.set(cand, supp);
+        return found.size >= maxResults;
+      }
+      const known = this.knownLowerMap.get(cand);
+      if (known) {
+        found.set(cand, known);
+        return found.size >= maxResults;
+      }
+      const cap = this.capitalizeFirst(cand);
+      if (spell.correct(cap)) {
+        found.set(cand, cap);
+        return found.size >= maxResults;
+      }
+      if (spell.correct(cand)) {
+        found.set(cand, cand);
+        return found.size >= maxResults;
+      }
+      return false;
+    };
+
+    const len = lower.length;
+    // 1. Deletes
+    for (let i = 0; i < len; i++) {
+      if (check(lower.slice(0, i) + lower.slice(i + 1))) return Array.from(found.values());
+    }
+    // 2. Adjacent transposes
+    for (let i = 0; i < len - 1; i++) {
+      if (lower[i] === lower[i + 1]) continue;
+      if (check(lower.slice(0, i) + lower[i + 1] + lower[i] + lower.slice(i + 2))) {
+        return Array.from(found.values());
+      }
+    }
+    // 3. Replaces
+    for (let i = 0; i < len; i++) {
+      const left = lower.slice(0, i);
+      const right = lower.slice(i + 1);
+      const orig = lower[i];
+      for (let c = 0; c < DE_ALPHA.length; c++) {
+        const ch = DE_ALPHA[c];
+        if (ch === orig) continue;
+        if (check(left + ch + right)) return Array.from(found.values());
+      }
+    }
+    // 4. Inserts
+    for (let i = 0; i <= len; i++) {
+      const left = lower.slice(0, i);
+      const right = lower.slice(i);
+      for (let c = 0; c < DE_ALPHA.length; c++) {
+        if (check(left + DE_ALPHA[c] + right)) return Array.from(found.values());
+      }
+    }
+
+    return Array.from(found.values());
   }
 
   private capitalizeFirst(s: string): string {
@@ -451,7 +590,7 @@ class GermanDictionaryEngine {
 
   public decomposeCompound(word: string, depth = 0): string[] | null {
     this.ensureInitialized();
-    if (depth > 3 || word.length < 6) return null;
+    if (depth > 3 || word.length < 6 || word.length > 32) return null;
     const cacheKey = `${depth}:${word}`;
     if (this.compoundCache.has(cacheKey)) {
       return this.compoundCache.get(cacheKey) ?? null;
@@ -579,9 +718,11 @@ class GermanDictionaryEngine {
       const variantSet = new Set(variants);
       for (const pw of preferWords) {
         if (variantSet.has(looseMatchKey(pw))) {
-          // Keep user's natural plural/feminine form if it's a real word, otherwise show preferred
+          // Keep user's natural plural/feminine form if already known or dictionary is warm
           const cap = formatDisplayPhrase(trimmed);
-          const singleOk = !trimmed.includes(' ') && this.isSingleTokenValid(cap);
+          const singleOk =
+            !trimmed.includes(' ') &&
+            (Boolean(this.isFastKnownToken(cap)) || (this.initialized && this.isSingleTokenValid(cap)));
           return {
             display: singleOk ? cap : this.formatPreferredDisplay(pw),
             exact: true,
@@ -633,25 +774,19 @@ class GermanDictionaryEngine {
    */
   private findObviousCorrection(
     trimmed: string,
-    preferWords?: string[]
+    preferWords?: string[],
+    skipTypoRewrite = false
   ): { corrected: string; isCompound: boolean; compoundParts?: string[]; reason: string } | null {
-    // A) Capitalization-only difference
-    const capForm = this.capitalizeFirst(trimmed.toLowerCase());
-    if (trimmed !== capForm) {
-      const supp = this.supplementalLowerMap.get(trimmed.toLowerCase());
-      if (supp) {
-        return { corrected: supp, isCompound: false, reason: 'Großschreibung korrigiert' };
-      }
-      if (this.isSingleTokenValid(capForm)) {
-        return { corrected: capForm, isCompound: false, reason: 'Großschreibung korrigiert' };
-      }
-      const comp = this.decomposeCompound(capForm);
-      if (comp) {
-        return { corrected: capForm, isCompound: true, compoundParts: comp, reason: 'Großschreibung korrigiert' };
-      }
-    }
-
     const lowerForm = trimmed.toLowerCase();
+    // A) Capitalization-only difference
+    const capForm = this.capitalizeFirst(lowerForm);
+    const fastKnown = this.isFastKnownToken(lowerForm);
+    if (fastKnown && fastKnown !== trimmed) {
+      return { corrected: fastKnown, isCompound: false, reason: 'Großschreibung korrigiert' };
+    }
+    if (trimmed !== capForm && this.isSingleTokenValid(capForm)) {
+      return { corrected: capForm, isCompound: false, reason: 'Großschreibung korrigiert' };
+    }
     if (trimmed !== lowerForm && this.isSingleTokenValid(lowerForm)) {
       return { corrected: lowerForm, isCompound: false, reason: 'Kleinschreibung korrigiert' };
     }
@@ -665,36 +800,41 @@ class GermanDictionaryEngine {
     ];
     for (const v of eszettCandidates) {
       if (v === trimmed) continue;
+      const vKnown = this.isFastKnownToken(v);
+      if (vKnown) {
+        return { corrected: vKnown, isCompound: false, reason: 'ß/ss-Schreibung korrigiert' };
+      }
       if (this.isSingleTokenValid(v)) {
         return { corrected: v, isCompound: false, reason: 'ß/ss-Schreibung korrigiert' };
-      }
-      const comp = this.decomposeCompound(v);
-      if (comp) {
-        return { corrected: v, isCompound: true, compoundParts: comp, reason: 'ß/ss-Schreibung korrigiert' };
       }
     }
 
     // C) Umlaut digraphs (ae -> ä, oe -> ö, ue -> ü)
+    let umlauted: string | null = null;
     if (/(ae|oe|ue)/i.test(trimmed)) {
-      const umlauted = trimmed
+      umlauted = trimmed
         .replace(/Ae/g, 'Ä')
         .replace(/Oe/g, 'Ö')
         .replace(/Ue/g, 'Ü')
         .replace(/ae/g, 'ä')
         .replace(/oe/g, 'ö')
         .replace(/ue/g, 'ü');
+      const umlautKnown = this.isFastKnownToken(umlauted);
+      if (umlautKnown && umlautKnown !== trimmed) {
+        return { corrected: umlautKnown, isCompound: false, reason: 'Umlaut korrigiert' };
+      }
       const umlautCap = this.capitalizeFirst(umlauted);
       for (const cand of [umlauted, umlautCap]) {
-        if (cand !== trimmed) {
-          if (this.isSingleTokenValid(cand)) {
-            return { corrected: cand, isCompound: false, reason: 'Umlaut korrigiert' };
-          }
-          const comp = this.decomposeCompound(cand);
-          if (comp) {
-            return { corrected: cand, isCompound: true, compoundParts: comp, reason: 'Umlaut korrigiert' };
-          }
+        if (cand !== trimmed && this.isSingleTokenValid(cand)) {
+          return { corrected: cand, isCompound: false, reason: 'Umlaut korrigiert' };
         }
       }
+    }
+
+    // Never silently rewrite decomposable synthetic compounds (e.g. Tischbrot -> Mischbrot)
+    // or vulgar/troll-prefixed inputs (e.g. Kackwurst -> Knackwurst) into unrelated words!
+    if (skipTypoRewrite || this.hasTrollPrefix(lowerForm)) {
+      return null;
     }
 
     // D) Obvious typo in prompt-preferred words (distance 1, or 2 for >= 10 chars)
@@ -702,65 +842,28 @@ class GermanDictionaryEngine {
     if (prefTypo) {
       return { corrected: prefTypo.corrected, isCompound: false, reason: prefTypo.reason };
     }
+    if (umlauted && umlauted !== trimmed) {
+      const umlautPrefTypo = this.findPreferTypoMatch(umlauted, preferWords);
+      if (umlautPrefTypo) {
+        return { corrected: umlautPrefTypo.corrected, isCompound: false, reason: 'Umlaut & Tippfehler korrigiert' };
+      }
+    }
 
-    // E) Obvious single-character typo (Damerau-Levenshtein === 1) for words >= 5 letters
+    // E) Obvious single-character typo (Norvig edit-1) for words >= 5 letters
     if (trimmed.length >= 5) {
-      const spell = this.ensureInitialized();
-      const rawSuggestions = spell.suggest(capForm).concat(spell.suggest(lowerForm));
-      const dist1Candidates = new Set<string>();
-      for (const s of rawSuggestions) {
-        if (s.includes(' ') || s.includes('-')) continue;
-        const d = damerauLevenshtein(lowerForm, s.toLowerCase());
-        if (d === 1 && this.isSingleTokenValid(s)) {
-          dist1Candidates.add(s);
-        }
-      }
-
-      for (const sw of this.supplementalSet) {
-        if (damerauLevenshtein(lowerForm, sw.toLowerCase()) === 1) {
-          dist1Candidates.add(sw);
-        }
-      }
-
-      if (dist1Candidates.size === 1) {
-        const only = Array.from(dist1Candidates)[0];
-        return { corrected: only, isCompound: false, reason: 'Tippfehler automatisch korrigiert' };
+      const hits = this.findFastDictEdit1(lowerForm, 2);
+      if (hits.length === 1) {
+        return { corrected: hits[0], isCompound: false, reason: 'Tippfehler automatisch korrigiert' };
       }
     }
 
-    return null;
-  }
-
-  private validatePhraseToken(token: string, index: number): string | null {
-    const cleaned = token.replace(/^[„“"'(]+|[.,!?:;„“"')]+$/g, '');
-    if (!cleaned) return null;
-    if (cleaned === '&' || cleaned === '+' || cleaned === '–' || cleaned === '-') return cleaned;
-    if (/^\d{1,4}$/.test(cleaned) || /^\d+[A-Za-z]$/.test(cleaned)) return cleaned;
-
-    const lower = cleaned.toLowerCase();
-    if (TITLE_GLUE_WORDS.has(lower)) {
-      return index === 0 ? this.capitalizeFirst(lower) : lower;
-    }
-
-    if (this.supplementalSet.has(cleaned)) return cleaned;
-    const supp = this.supplementalLowerMap.get(lower);
-    if (supp) return supp;
-
-    if (this.isSingleTokenValid(cleaned)) return cleaned;
-    const cap = this.capitalizeFirst(lower);
-    if (this.isSingleTokenValid(cap)) return cap;
-    if (this.isSingleTokenValid(lower)) return index === 0 ? cap : lower;
-
-    if (cleaned.includes('-')) {
-      const segs = cleaned.split('-').filter(Boolean);
-      if (segs.length >= 2 && segs.length <= 3) {
-        const okSegs = segs.map((seg, si) => this.validatePhraseToken(seg, si === 0 ? index : 1));
-        if (okSegs.every(Boolean)) return okSegs.join('-');
+    // F) Umlaut digraph + single-character typo (e.g. Fruestueck -> Frühstück)
+    if (umlauted && umlauted !== trimmed && umlauted.length >= 5) {
+      const umlautHits = this.findFastDictEdit1(umlauted.toLowerCase(), 2);
+      if (umlautHits.length === 1) {
+        return { corrected: umlautHits[0], isCompound: false, reason: 'Umlaut & Tippfehler korrigiert' };
       }
     }
-
-    const comp = this.decomposeCompound(cap);
-    if (comp) return cap;
 
     return null;
   }
@@ -771,7 +874,6 @@ class GermanDictionaryEngine {
     preferWords?: string[],
     options?: AnalyzeWordOptions
   ): DictionaryAnalysis {
-    const spell = this.ensureInitialized();
     const allowMultiWord = options?.allowMultiWord !== false;
     const trimmed = normalizeWhitespace(rawInput);
 
@@ -886,11 +988,12 @@ class GermanDictionaryEngine {
 
       // Try joining with hyphen if 2 words (e.g. "t shirt" -> "T-Shirt", "mau mau" -> "Mau-Mau")
       if (tokens.length === 2) {
-        const hyphenated = `${this.capitalizeFirst(tokens[0])}-${this.capitalizeFirst(tokens[1])}`;
-        if (this.isSingleTokenValid(hyphenated)) {
+        const hyphenRaw = `${tokens[0]}-${tokens[1]}`;
+        const fastHyph = this.isFastKnownToken(hyphenRaw);
+        if (fastHyph) {
           return {
             isValidWord: true,
-            normalizedWord: hyphenated,
+            normalizedWord: fastHyph,
             exactMatch: true,
             isCompound: true,
             isMultiWord: false,
@@ -899,7 +1002,7 @@ class GermanDictionaryEngine {
             isCustomWord: false,
             caseMismatchOnly: false,
             suggestions: [],
-            estimatedBaseRarity: this.estimateBaseRarity(hyphenated, true, 2),
+            estimatedBaseRarity: this.estimateBaseRarity(fastHyph, true, 2),
             explanation: 'Gültig.',
           };
         }
@@ -924,29 +1027,29 @@ class GermanDictionaryEngine {
         };
       }
 
-      // Validate each word token in the German dictionary / supplemental / glue words
-      const validatedTokens = tokens.map((tok, idx) => this.validatePhraseToken(tok, idx));
-      const allValid = validatedTokens.every((v) => v !== null);
-      if (allValid) {
-        const display = validatedTokens.join(' ');
-        return {
-          isValidWord: true,
-          normalizedWord: display,
-          exactMatch: true,
-          isCompound: true,
-          isMultiWord: true,
-          plausiblePhrase: true,
-          compoundParts: validatedTokens as string[],
-          isCustomWord: false,
-          caseMismatchOnly: false,
-          suggestions: [],
-          estimatedBaseRarity: this.estimateBaseRarity(display, true, tokens.length),
-          explanation: 'Gültige Wortgruppe erkannt.',
-        };
+      // Check dictionary only for 2-word hyphenated compound if not in fast tables
+      if (tokens.length === 2 && this.initialized) {
+        const hyphenated = `${this.capitalizeFirst(tokens[0])}-${this.capitalizeFirst(tokens[1])}`;
+        if (this.isSingleTokenValid(hyphenated)) {
+          return {
+            isValidWord: true,
+            normalizedWord: hyphenated,
+            exactMatch: true,
+            isCompound: true,
+            isMultiWord: false,
+            plausiblePhrase: true,
+            compoundParts: tokens,
+            isCustomWord: false,
+            caseMismatchOnly: false,
+            suggestions: [],
+            estimatedBaseRarity: this.estimateBaseRarity(hyphenated, true, 2),
+            explanation: 'Gültig.',
+          };
+        }
       }
 
-      // Not all tokens are in the German dictionary (e.g. "Harry Potter", "Star Wars", "Rio de Janeiro"):
-      // mark plausiblePhrase so semantic AI validator can check whether it's a real fitting name/title!
+      // Uncurated multi-word phrase (e.g. "Die Siedler von Catan" vs "Hund Auto Tisch"):
+      // never blindly trust individual tokens; let semantic verification judge the whole phrase!
       return {
         isValidWord: false,
         normalizedWord: formatDisplayPhrase(trimmed),
@@ -962,7 +1065,45 @@ class GermanDictionaryEngine {
       };
     }
 
-    // Hyphenated single token (e.g. "T-Shirt", "U-Boot", "3D-Drucker", "Sci-Fi")
+    // Fast path against supplemental & registered curated vocabulary (0ms, no nspell load)
+    const fastKnown = this.isFastKnownToken(trimmed);
+    if (fastKnown) {
+      const isHyph = fastKnown.includes('-');
+      return {
+        isValidWord: true,
+        normalizedWord: fastKnown,
+        exactMatch: true,
+        isCompound: isHyph,
+        compoundParts: isHyph ? fastKnown.split('-') : undefined,
+        isCustomWord: false,
+        caseMismatchOnly: false,
+        suggestions: [],
+        estimatedBaseRarity: this.estimateBaseRarity(fastKnown, isHyph, isHyph ? 2 : 1),
+        explanation: 'Im deutschen Wörterbuch bestätigt.',
+      };
+    }
+
+    // Reject obvious vulgar/troll-prefixed synthetic words immediately without nspell or AI
+    const trimmedLower = trimmed.toLowerCase();
+    if (this.hasTrollPrefix(trimmedLower)) {
+      return {
+        isValidWord: false,
+        normalizedWord: trimmed,
+        exactMatch: false,
+        isCompound: false,
+        plausiblePhrase: false,
+        isCustomWord: false,
+        caseMismatchOnly: false,
+        suggestions: [],
+        estimatedBaseRarity: 0,
+        explanation: `„${trimmed}“ ist kein anerkanntes gültiges Wort.`,
+      };
+    }
+
+    // From here on, we need the full Hunspell dictionary
+    this.ensureInitialized();
+
+    // Hyphenated single token (e.g. "T-Shirt", "U-Boot", "Auto-Wurst")
     if (trimmed.includes('-')) {
       const capHyph = formatDisplayPhrase(trimmed);
       if (this.isSingleTokenValid(trimmed) || this.isSingleTokenValid(capHyph)) {
@@ -981,29 +1122,19 @@ class GermanDictionaryEngine {
         };
       }
       const parts = trimmed.split('-').filter(Boolean);
-      const allPartsValid = parts.every(
-        (p) =>
-          p.length >= 1 &&
-          (p.length === 1
-            ? /^[A-Za-zÄÖÜäöü]$/.test(p)
-            : this.isSingleTokenValid(p) ||
-              this.isSingleTokenValid(this.capitalizeFirst(p.toLowerCase())) ||
-              /^\d+[A-Za-z]?$/.test(p))
-      );
-      if (allPartsValid && parts.length >= 2 && parts.length <= 3) {
-        return {
-          isValidWord: true,
-          normalizedWord: capHyph,
-          exactMatch: false,
-          isCompound: true,
-          compoundParts: parts,
-          isCustomWord: false,
-          caseMismatchOnly: false,
-          suggestions: [],
-          estimatedBaseRarity: this.estimateBaseRarity(capHyph, true, parts.length),
-          explanation: `Gültige Wortverbindung (${parts.join(' + ')}).`,
-        };
-      }
+      return {
+        isValidWord: false,
+        normalizedWord: capHyph,
+        exactMatch: false,
+        isCompound: true,
+        compoundParts: parts.length >= 2 ? parts : undefined,
+        plausiblePhrase: looksLikePlausiblePhrase(trimmed),
+        isCustomWord: false,
+        caseMismatchOnly: false,
+        suggestions: [],
+        estimatedBaseRarity: this.estimateBaseRarity(capHyph, true, Math.max(2, parts.length)),
+        explanation: `„${trimmed}“ ist keine bestätigte Wortverbindung.`,
+      };
     }
 
     // 1. Exact dictionary match
@@ -1021,25 +1152,13 @@ class GermanDictionaryEngine {
       };
     }
 
-    // 2. Compound decomposition
-    const compoundParts = this.decomposeCompound(trimmed);
-    if (compoundParts && compoundParts.length >= 2) {
-      return {
-        isValidWord: true,
-        normalizedWord: trimmed,
-        exactMatch: false,
-        isCompound: true,
-        compoundParts,
-        isCustomWord: false,
-        caseMismatchOnly: false,
-        suggestions: [],
-        estimatedBaseRarity: this.estimateBaseRarity(trimmed, true, compoundParts.length),
-        explanation: `Kompositum (${compoundParts.join(' + ')}).`,
-      };
-    }
+    // 2. Check whether input splits into real sub-words (metadata only — NEVER auto-accepted!)
+    const capForm = this.capitalizeFirst(trimmedLower);
+    const compoundParts = this.decomposeCompound(trimmed) ?? (capForm !== trimmed ? this.decomposeCompound(capForm) : null);
+    const isDecomposable = Boolean(compoundParts && compoundParts.length >= 2);
 
-    // 3. Obvious typo auto-correction (ONLY when unambiguously clear!)
-    const obvious = this.findObviousCorrection(trimmed, preferWords);
+    // 3. Obvious correction (case/ß/umlaut always; typo rewrite skipped for decomposable compounds & troll prefixes)
+    const obvious = this.findObviousCorrection(trimmed, preferWords, isDecomposable);
     if (obvious) {
       return {
         isValidWord: true,
@@ -1060,18 +1179,19 @@ class GermanDictionaryEngine {
       };
     }
 
-    // 4. Not found in German dictionary -> may still be a proper noun / brand / English title for semantic AI
-    const rawSuggestions = spell.suggest(trimmed).slice(0, 3);
+    // 4. Not confirmed as a whole word -> pass to semantic/existence check if plausible
+    const rawSuggestions = isDecomposable ? [] : this.findFastDictEdit1(trimmedLower, 3);
     return {
       isValidWord: false,
-      normalizedWord: trimmed,
+      normalizedWord: isDecomposable ? capForm : trimmed,
       exactMatch: false,
-      isCompound: false,
+      isCompound: isDecomposable,
+      compoundParts: isDecomposable ? (compoundParts ?? undefined) : undefined,
       plausiblePhrase: looksLikePlausiblePhrase(trimmed),
       isCustomWord: false,
       caseMismatchOnly: false,
       suggestions: rawSuggestions,
-      estimatedBaseRarity: this.estimateBaseRarity(trimmed, false, 1),
+      estimatedBaseRarity: this.estimateBaseRarity(trimmed, isDecomposable, compoundParts?.length ?? 1),
       explanation:
         rawSuggestions.length > 0
           ? `„${trimmed}“ nicht eindeutig erkannt. Meintest du ${rawSuggestions.map((s) => `„${s}“`).join(' oder ')}?`

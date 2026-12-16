@@ -40,6 +40,36 @@ for (const prompt of PROMPTS) {
   PROMPTS_BY_ID.set(prompt.id, prompt);
 }
 
+let globalVocabRegistered = false;
+
+function ensureGlobalVocabRegistered(): void {
+  if (globalVocabRegistered) return;
+  globalVocabRegistered = true;
+  const words: string[] = [];
+  for (const p of PROMPTS) {
+    const lists = [
+      p.commonWords,
+      p.mediumWords,
+      p.rareWords,
+      p.krillionWords,
+      p.commonExamples,
+      p.rareExamples,
+    ];
+    for (const list of lists) {
+      if (!list) continue;
+      for (const w of list) words.push(w);
+    }
+  }
+  for (const pool of Object.values(SHARED_WORD_POOLS)) {
+    for (const w of pool.words) words.push(w);
+  }
+  germanDict.registerKnownWords(words);
+}
+
+export function warmupPromptVocabulary(): void {
+  ensureGlobalVocabRegistered();
+}
+
 type WordTier = 'common' | 'medium' | 'rare' | 'krillion';
 
 interface TierMatch {
@@ -52,7 +82,6 @@ interface TierMatch {
 interface ResolvedPromptIndex {
   preferWords: string[];
   tierByLoose: Map<string, TierMatch>;
-  compoundHeads: Set<string>;
 }
 
 const promptIndexCache = new Map<string, ResolvedPromptIndex>();
@@ -100,7 +129,6 @@ function getPromptIndex(prompt: PromptDefinition): ResolvedPromptIndex {
   const preferWords: string[] = [];
   const seenPrefer = new Set<string>();
   const tierByLoose = new Map<string, TierMatch>();
-  const compoundHeads = new Set<string>();
   const visited = new Set<string>();
 
   const ingestPrompt = (p: PromptDefinition, depth: number): void => {
@@ -119,12 +147,6 @@ function getPromptIndex(prompt: PromptDefinition): ResolvedPromptIndex {
         addWordToIndex(list[i], tier, list, i, preferWords, seenPrefer, tierByLoose);
       }
     }
-    if (p.compoundHeads) {
-      for (const h of p.compoundHeads) {
-        const hl = h.trim().toLowerCase();
-        if (hl) compoundHeads.add(hl);
-      }
-    }
 
     if (p.includePools) {
       for (const poolId of p.includePools) {
@@ -132,12 +154,6 @@ function getPromptIndex(prompt: PromptDefinition): ResolvedPromptIndex {
         if (shared) {
           for (let i = 0; i < shared.words.length; i++) {
             addWordToIndex(shared.words[i], 'medium', shared.words, i, preferWords, seenPrefer, tierByLoose);
-          }
-          if (shared.compoundHeads) {
-            for (const h of shared.compoundHeads) {
-              const hl = h.trim().toLowerCase();
-              if (hl) compoundHeads.add(hl);
-            }
           }
           continue;
         }
@@ -151,7 +167,7 @@ function getPromptIndex(prompt: PromptDefinition): ResolvedPromptIndex {
 
   ingestPrompt(prompt, 0);
 
-  const resolved: ResolvedPromptIndex = { preferWords, tierByLoose, compoundHeads };
+  const resolved: ResolvedPromptIndex = { preferWords, tierByLoose };
   promptIndexCache.set(prompt.id, resolved);
   return resolved;
 }
@@ -202,20 +218,9 @@ function matchPromptIndex(input: string, index: ResolvedPromptIndex): TierMatch 
   return undefined;
 }
 
-function matchCompoundHead(lower: string, index: ResolvedPromptIndex): boolean {
-  if (index.compoundHeads.size === 0 || lower.includes(' ')) return false;
-  const variants = new Set<string>([lower, ...generateMorphVariants(lower)]);
-  for (const candidate of variants) {
-    for (const head of index.compoundHeads) {
-      if (candidate.length > head.length && candidate.endsWith(head)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 // ======================== GEMINI SEMANTIC VALIDATOR ========================
+
+type GeminiCheckMode = 'semantic' | 'word_exists';
 
 interface SemanticDecision {
   fits: boolean;
@@ -224,9 +229,26 @@ interface SemanticDecision {
   reason: string;
 }
 
-const GEMINI_TIMEOUT_MS = 5000;
+const GEMINI_TIMEOUT_MS = 2600;
 const SEMANTIC_CACHE_MAX = 4000;
 const semanticCache = new Map<string, SemanticDecision>();
+const inFlightGemini = new Map<string, Promise<SemanticDecision | null>>();
+
+const SEMANTIC_SYSTEM_INSTRUCTION =
+  'Du bist ein strenger, fairer Schiedsrichter für ein deutsches Wortspiel (wie Stadt-Land-Fluss). ' +
+  'Antworte NUR mit einem kompakten JSON-Objekt: {"f":boolean,"r":number,"c":string,"m":string}. ' +
+  'f=true NUR wenn: (1) das GESAMTE Wort bzw. der gesamte Begriff tatsächlich im Deutschen existiert (echtes Wörterbuchwort, etabliertes Kompositum, echter Eigenname, echte Stadt, echte Marke oder echter Titel), UND (2) es in seiner tatsächlichen Gesamtbedeutung KONKRET zur Frage passt. ' +
+  'Lehne IMMER ab (f=false): erfundene/zusammengesetzte Fantasiewörter (z. B. Autowurst, Tischbrot, Hundekäse, Steinwurst, Hausauto, Wasserwurst, Autotischhundkatze), vulgäre/Fäkal-/Troll-Wörter (z. B. Kackwurst), Wörter die nur einen passenden Wortteil enthalten aber etwas anderes bedeuten (z. B. Hanswurst, Extrawurst, Kaffeesatz, Pferdeapfel, Augapfel, Kabelsalat, Drahtesel), falsche Kategorien (z. B. Auto oder Büro für eine Stadt), willkürliche Wortlisten (z. B. Hund Auto Tisch) und billige generische Füll-Adjektive (z. B. großer Hund, altes Auto). ' +
+  'Akzeptiere echte, etablierte Begriffe (auch Mehrwort-Titel/Namen/Gerichte wie „Spiel des Lebens“, „Star Wars“, „kurze Hose“, „Kalbsleberwurst“, „Wurstbrot“, Plural/Feminin und echte 1-2-Zeichen-Tippfehler). ' +
+  'r=Seltenheit 10 (sehr häufig) bis 98 (sehr selten). c=korrekte Schreibweise (oder ""). m=sehr kurzes deutsches Feedback (max. 7 Wörter).';
+
+const WORD_EXISTS_SYSTEM_INSTRUCTION =
+  'Du bist ein strenger deutscher Wörterbuch-Prüfer. ' +
+  'Antworte NUR mit einem kompakten JSON-Objekt: {"f":boolean,"r":number,"c":string,"m":string}. ' +
+  'f=true NUR wenn die Eingabe als GESAMTES Wort tatsächlich ein echtes, etabliertes deutsches Wort, gebräuchliches Kompositum, anerkannter Eigenname oder reguläre gebeugte Form (Plural/Verb/Adjektiv) ist (Duden-Niveau). ' +
+  'Lehne IMMER ab (f=false): frei erfundene/unsinnige Zusammensetzungen (z. B. Hausauto, Autowurst, Tischbrot, Wasserwurst, Autotischhundkatze, Wurstburg), Fantasiewörter, Buchstabensalat und vulgäre/Fäkal-Troll-Wörter (z. B. Kackwurst). ' +
+  'Akzeptiere echte etablierte Komposita (z. B. Sommernachtstraum, Kalbsleberwurst, Geschwindigkeitsbegrenzung, Wurstbrot). ' +
+  'r=Seltenheit 10 (sehr häufig) bis 98 (sehr selten). c=korrekte Schreibweise (oder ""). m=sehr kurzes deutsches Feedback (max. 6 Wörter).';
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedApiKey = '';
@@ -255,118 +277,135 @@ function setCachedDecision(key: string, value: SemanticDecision): void {
   semanticCache.set(key, value);
 }
 
+function parseCompactJson(raw: string): Record<string, unknown> | null {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  try {
+    const obj = JSON.parse(cleaned);
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      return obj as Record<string, unknown>;
+    }
+  } catch {}
+  const first = cleaned.indexOf('{');
+  const last = cleaned.lastIndexOf('}');
+  if (first !== -1 && last > first) {
+    try {
+      const obj = JSON.parse(cleaned.slice(first, last + 1));
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        return obj as Record<string, unknown>;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 async function evaluateSemanticWithGemini(
   prompt: PromptDefinition,
   word: string,
-  difficulty: Difficulty
+  difficulty: Difficulty,
+  checkMode: GeminiCheckMode = 'semantic'
 ): Promise<SemanticDecision | null> {
   const client = getGeminiClient();
   if (!client) return null;
 
-  const cacheKey = `${prompt.id}::${looseMatchKey(word) || word.toLowerCase()}`;
+  const normKey = looseMatchKey(word) || word.toLowerCase();
+  const cacheKey =
+    checkMode === 'word_exists'
+      ? `word_exists::${normKey}`
+      : `${prompt.id}::${difficulty === 'schwer' ? 'S' : 'N'}::${normKey}`;
+
   const cached = semanticCache.get(cacheKey);
   if (cached) {
-    // Refresh LRU order
     semanticCache.delete(cacheKey);
     semanticCache.set(cacheKey, cached);
     return cached;
   }
 
-  const strictnessNote =
-    difficulty === 'schwer'
-      ? 'Strenge Bewertung: klare, treffende Antworten verlangen, keine extrem weit hergeholten Bezüge.'
-      : 'Faire, alltagsnahe Partyspiel-Bewertung: wenn normale Freunde am Tisch „ja, das zählt!“ sagen würden, akzeptiere es.';
+  let workPromise = inFlightGemini.get(cacheKey);
+  if (!workPromise) {
+    const systemInstruction =
+      checkMode === 'word_exists' ? WORD_EXISTS_SYSTEM_INSTRUCTION : SEMANTIC_SYSTEM_INSTRUCTION;
 
-  const input = [
-    'Du bist ein fairer, schneller Schiedsrichter für ein deutsches Wort-Partyspiel (wie Krillion.io / Stadt-Land-Fluss).',
-    `Frage: „${prompt.promptText}“`,
-    prompt.constraintHint ? `Hinweis: ${prompt.constraintHint}` : '',
-    `Eingabe des Spielers: „${word}“`,
-    strictnessNote,
-    'Regeln:',
-    '- Akzeptiere sowohl einzelne Wörter als auch reale Mehrwort-Begriffe, Namen, Titel, Marken, Gerichte und Spiele (z. B. „Spiel des Lebens“, „Star Wars“, „kurze Hose“, „Hose“, „Hemd“).',
-    '- Akzeptiere Pluralformen, feminine Formen, gebräuchliche Synonyme, gängige Abkürzungen und offensichtliche kleine Tippfehler (1–2 Zeichen) — schreibe bei Tippfehlern oder Kleinschreibung die korrekte Schreibweise in "corrected".',
-    '- Lehne Fantasiewörter, Buchstabensalat, nicht existierende Titel, thematisch unpassende Begriffe und billige generische Füll-Adjektive (z. B. „großer Hund“, „altes Auto“, „roter Ball“) ab.',
-    '- Gib "rarity" als Ganzzahl von 10 (sehr häufig / offensichtlich) bis 98 (sehr selten / kreativ) an.',
-    '- Gib "reason" als sehr kurzes, freundliches deutsches Feedback (max. 7 Wörter).',
-  ]
-    .filter(Boolean)
-    .join('\n');
+    const input =
+      checkMode === 'word_exists'
+        ? `Wort: „${word}“`
+        : [
+            `Frage: „${prompt.promptText}“`,
+            prompt.constraintHint ? `Hinweis: ${prompt.constraintHint}` : '',
+            difficulty === 'schwer' ? 'Modus: streng (nur klare, eindeutige Treffer).' : '',
+            `Eingabe: „${word}“`,
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+    workPromise = (async (): Promise<SemanticDecision | null> => {
+      try {
+        const interaction = await client.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          system_instruction: systemInstruction,
+          input,
+          store: false,
+          generation_config: {
+            thinking_level: 'minimal',
+          },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+          },
+        } as Parameters<typeof client.interactions.create>[0]);
+
+        const rawText =
+          (interaction as { output_text?: string }).output_text ??
+          ((interaction as { outputs?: Array<{ text?: string }> }).outputs?.find(
+            (o) => typeof o.text === 'string'
+          )?.text ??
+            '');
+        if (!rawText) return null;
+
+        const parsed = parseCompactJson(rawText);
+        if (!parsed) return null;
+
+        const fitsRaw = parsed.f ?? parsed.fits;
+        const fits = fitsRaw === true || fitsRaw === 'true';
+
+        let rarity = Number(parsed.r ?? parsed.rarity);
+        if (!Number.isFinite(rarity)) rarity = 50;
+        if (rarity >= 1 && rarity <= 9) rarity = Math.round(rarity * 10);
+        rarity = Math.min(98, Math.max(8, Math.round(rarity)));
+
+        const corrRaw = parsed.c ?? parsed.corrected;
+        const reasonRaw = parsed.m ?? parsed.reason;
+
+        const decision: SemanticDecision = {
+          fits,
+          rarity,
+          corrected: typeof corrRaw === 'string' ? normalizeWhitespace(corrRaw) : undefined,
+          reason: typeof reasonRaw === 'string' ? reasonRaw.trim() : '',
+        };
+
+        setCachedDecision(cacheKey, decision);
+        return decision;
+      } catch {
+        return null;
+      } finally {
+        if (inFlightGemini.get(cacheKey) === workPromise) {
+          inFlightGemini.delete(cacheKey);
+        }
+      }
+    })();
+
+    inFlightGemini.set(cacheKey, workPromise);
+  }
 
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
-    const requestPromise = client.interactions.create({
-      model: 'gemini-3.5-flash-lite',
-      input,
-      store: false,
-      generation_config: {
-        thinking_level: 'minimal',
-      },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            fits: {
-              type: 'boolean',
-              description: 'Ob die Eingabe als gültige Antwort zur Frage zählt.',
-            },
-            rarity: {
-              type: 'integer',
-              description: 'Ganzzahl von 10 (sehr häufig) bis 98 (sehr selten).',
-            },
-            corrected: {
-              type: 'string',
-              description: 'Korrekte deutsche/offizielle Schreibweise des Begriffs oder leerer String.',
-            },
-            reason: {
-              type: 'string',
-              description: 'Sehr kurzes deutsches Feedback (max. 7 Wörter).',
-            },
-          },
-          required: ['fits', 'rarity', 'reason'],
-        },
-      },
-    } as Parameters<typeof client.interactions.create>[0]);
-
     const timeoutPromise = new Promise<null>((resolve) => {
       timeoutHandle = setTimeout(() => resolve(null), GEMINI_TIMEOUT_MS);
     });
-
-    const interaction = await Promise.race([requestPromise, timeoutPromise]);
-    if (!interaction) return null;
-
-    const rawText =
-      (interaction as { output_text?: string }).output_text ??
-      ((interaction as { outputs?: Array<{ text?: string }> }).outputs?.find((o) => typeof o.text === 'string')
-        ?.text ??
-        '');
-    if (!rawText) return null;
-
-    const parsed = JSON.parse(rawText) as {
-      fits?: boolean;
-      rarity?: number;
-      corrected?: string;
-      reason?: string;
-    };
-
-    let rarity = Number(parsed.rarity);
-    if (!Number.isFinite(rarity)) rarity = 50;
-    if (rarity >= 1 && rarity <= 9) rarity = Math.round(rarity * 10);
-    rarity = Math.min(98, Math.max(8, Math.round(rarity)));
-
-    const decision: SemanticDecision = {
-      fits: Boolean(parsed.fits),
-      rarity,
-      corrected: typeof parsed.corrected === 'string' ? normalizeWhitespace(parsed.corrected) : undefined,
-      reason: typeof parsed.reason === 'string' ? parsed.reason.trim() : '',
-    };
-
-    setCachedDecision(cacheKey, decision);
-    return decision;
-  } catch {
-    return null;
+    return await Promise.race([workPromise, timeoutPromise]);
   } finally {
     if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
   }
@@ -561,6 +600,7 @@ export async function validateWordForPrompt(
     };
   }
 
+  ensureGlobalVocabRegistered();
   const index = getPromptIndex(prompt);
   const allowMultiWord = prompt.mode === 'semantic' || prompt.allowMultiWord === true;
 
@@ -570,35 +610,77 @@ export async function validateWordForPrompt(
   });
 
   if (!analysis.isValidWord) {
-    // Allow Gemini to judge plausible unlisted foreign/proper-noun titles (e.g. "Talisman: Die magische Suche")
-    if (prompt.mode === 'semantic' && analysis.plausiblePhrase && isGeminiConfigured()) {
-      const aiResult = await evaluateSemanticWithGemini(prompt, trimmed, settings.difficulty);
-      if (aiResult) {
-        if (!aiResult.fits) {
+    // Reject obvious structural mismatches immediately (0ms, no Gemini call)
+    if (prompt.structuralCheck) {
+      const preCheck = prompt.structuralCheck(analysis.normalizedWord || trimmed, analysis);
+      if (!preCheck.ok) {
+        return {
+          accepted: false,
+          word: trimmed,
+          normalizedWord: trimmed,
+          rarityTier: 'ungueltig',
+          points: 0,
+          depthMeters: 0,
+          reason: preCheck.reason ?? 'Passt nicht zur Regel.',
+          suggestion: analysis.suggestions[0],
+        };
+      }
+    }
+
+    // Verify plausible unlisted words/compounds/phrases as a WHOLE via Gemini
+    if (analysis.plausiblePhrase && isGeminiConfigured()) {
+      const checkMode: GeminiCheckMode = prompt.mode === 'semantic' ? 'semantic' : 'word_exists';
+      const aiResult = await evaluateSemanticWithGemini(prompt, trimmed, settings.difficulty, checkMode);
+      if (!aiResult) {
+        return {
+          accepted: false,
+          word: trimmed,
+          normalizedWord: trimmed,
+          rarityTier: 'ungueltig',
+          points: 0,
+          depthMeters: 0,
+          reason: 'Prüfung dauerte zu lange – probier ein anderes Wort!',
+          suggestion: analysis.suggestions[0],
+        };
+      }
+      if (!aiResult.fits) {
+        return {
+          accepted: false,
+          word: trimmed,
+          normalizedWord: trimmed,
+          rarityTier: 'ungueltig',
+          points: 0,
+          depthMeters: 0,
+          reason: aiResult.reason || analysis.explanation,
+          suggestion: analysis.suggestions[0],
+        };
+      }
+      const defaultDisplay = analysis.normalizedWord || formatDisplayPhrase(trimmed);
+      const adopted = adoptAiCorrection(trimmed, defaultDisplay, aiResult.corrected, settings.maxWordLength);
+      const umlautErr = checkUmlautPolicy(trimmed, adopted.normalized, settings);
+      if (umlautErr) return umlautErr;
+      if (prompt.structuralCheck) {
+        const postCheck = prompt.structuralCheck(adopted.normalized, analysis);
+        if (!postCheck.ok) {
           return {
             accepted: false,
             word: trimmed,
-            normalizedWord: trimmed,
+            normalizedWord: adopted.normalized,
             rarityTier: 'ungueltig',
             points: 0,
             depthMeters: 0,
-            reason: aiResult.reason || analysis.explanation,
-            suggestion: analysis.suggestions[0],
+            reason: postCheck.reason ?? 'Passt nicht zur Regel.',
           };
         }
-        const defaultDisplay = formatDisplayPhrase(trimmed);
-        const adopted = adoptAiCorrection(trimmed, defaultDisplay, aiResult.corrected, settings.maxWordLength);
-        const umlautErr = checkUmlautPolicy(trimmed, adopted.normalized, settings);
-        if (umlautErr) return umlautErr;
-        const pts = adjustPointsForComplexity(aiResult.rarity, settings);
-        return buildAccepted(
-          trimmed,
-          adopted.normalized,
-          pts,
-          { ...analysis, autoCorrectedFrom: adopted.autoCorrectedFrom },
-          aiResult.reason || 'Bestätigt!'
-        );
       }
+      const pts = adjustPointsForComplexity(aiResult.rarity, settings);
+      return buildAccepted(
+        trimmed,
+        adopted.normalized,
+        pts,
+        { ...analysis, autoCorrectedFrom: adopted.autoCorrectedFrom },
+        aiResult.reason || 'Bestätigt!'
+      );
     }
 
     return {
@@ -614,7 +696,6 @@ export async function validateWordForPrompt(
   }
 
   let normalized = normalizeWhitespace(analysis.normalizedWord);
-  const lower = normalized.toLowerCase();
 
   // Check Umlaut & ß rule AFTER obvious correction
   const umlautErr = checkUmlautPolicy(trimmed, normalized, settings);
@@ -652,7 +733,9 @@ export async function validateWordForPrompt(
     return buildAccepted(trimmed, normalized, pts, analysis, 'Eigenes Wort akzeptiert!');
   }
 
-  if (prompt.mode === 'structural' && prompt.structuralCheck) {
+  // Run structuralCheck whenever defined (covers both structural prompts and constrained semantic prompts like geo-stadt-o)
+  let structuralOverride: number | undefined;
+  if (prompt.structuralCheck) {
     const check = prompt.structuralCheck(normalized, analysis);
     if (!check.ok) {
       return {
@@ -665,9 +748,11 @@ export async function validateWordForPrompt(
         reason: check.reason ?? 'Passt nicht zur Regel.',
       };
     }
+    structuralOverride = check.rarityOverride;
+  }
 
+  if (prompt.mode === 'structural') {
     const tierHit = matchPromptIndex(normalized, index);
-    let basePts = check.rarityOverride ?? analysis.estimatedBaseRarity;
     if (tierHit) {
       const scored = scoreTierMatch(tierHit, normalized, analysis, settings);
       return buildAccepted(
@@ -680,10 +765,10 @@ export async function validateWordForPrompt(
           : 'Treffer!'
       );
     }
-    if (check.rarityOverride !== undefined) {
-      basePts = Math.round(check.rarityOverride * 0.6 + analysis.estimatedBaseRarity * 0.4);
+    let basePts = structuralOverride ?? analysis.estimatedBaseRarity;
+    if (structuralOverride !== undefined) {
+      basePts = Math.round(structuralOverride * 0.6 + analysis.estimatedBaseRarity * 0.4);
     }
-
     const pts = adjustPointsForComplexity(basePts, settings);
     return buildAccepted(
       trimmed,
@@ -705,16 +790,20 @@ export async function validateWordForPrompt(
     return buildAccepted(trimmed, normalized, scored.points, analysis, scored.label);
   }
 
-  // 2. Fast offline compound-head match (including plural/umlaut variants, e.g. Wanderschuhe, Leinenhemden)
-  if (matchCompoundHead(lower, index)) {
-    const basePts = Math.min(92, Math.max(44, analysis.estimatedBaseRarity + 10));
-    const pts = adjustPointsForComplexity(basePts, settings);
-    return buildAccepted(trimmed, normalized, pts, analysis, 'Starkes Kompositum!');
-  }
-
-  // 3. Semantic AI check for valid words/phrases not yet in curated offline lists
-  const aiResult = await evaluateSemanticWithGemini(prompt, normalized, settings.difficulty);
-  if (aiResult) {
+  // 2. Semantic AI check for real words not yet in curated offline lists (no blind compound-head suffix accept!)
+  if (isGeminiConfigured()) {
+    const aiResult = await evaluateSemanticWithGemini(prompt, normalized, settings.difficulty, 'semantic');
+    if (!aiResult) {
+      return {
+        accepted: false,
+        word: trimmed,
+        normalizedWord: normalized,
+        rarityTier: 'ungueltig',
+        points: 0,
+        depthMeters: 0,
+        reason: 'Prüfung dauerte zu lange – probier ein anderes Wort!',
+      };
+    }
     if (!aiResult.fits) {
       return {
         accepted: false,
@@ -729,6 +818,20 @@ export async function validateWordForPrompt(
     const adopted = adoptAiCorrection(trimmed, normalized, aiResult.corrected, settings.maxWordLength);
     const umlautAiErr = checkUmlautPolicy(trimmed, adopted.normalized, settings);
     if (umlautAiErr) return umlautAiErr;
+    if (prompt.structuralCheck) {
+      const postCheck = prompt.structuralCheck(adopted.normalized, analysis);
+      if (!postCheck.ok) {
+        return {
+          accepted: false,
+          word: trimmed,
+          normalizedWord: adopted.normalized,
+          rarityTier: 'ungueltig',
+          points: 0,
+          depthMeters: 0,
+          reason: postCheck.reason ?? 'Passt nicht zur Regel.',
+        };
+      }
+    }
     const pts = adjustPointsForComplexity(aiResult.rarity, settings);
     return buildAccepted(
       trimmed,
@@ -742,7 +845,7 @@ export async function validateWordForPrompt(
     );
   }
 
-  if (prompt.category === 'eigene') {
+  if (prompt.category === 'eigene' && analysis.exactMatch) {
     const pts = adjustPointsForComplexity(analysis.estimatedBaseRarity, settings);
     return buildAccepted(trimmed, normalized, pts, analysis, 'Gültiges Wort!');
   }

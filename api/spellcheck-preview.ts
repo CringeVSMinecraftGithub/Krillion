@@ -1,4 +1,5 @@
 import { germanDict } from '../server/germanDictionary.ts';
+import { warmupPromptVocabulary } from '../server/promptBank.ts';
 import { applyCors, handleApiError, readJsonBody, sendJson, type VercelReq, type VercelRes } from './_http.ts';
 
 export default async function handler(req: VercelReq, res: VercelRes) {
@@ -13,6 +14,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     const customWords = Array.isArray(body.customWords)
       ? body.customWords.map((w: unknown) => String(w))
       : [];
+    warmupPromptVocabulary();
     const analysis = germanDict.analyzeWord(word, customWords);
     sendJson(res, 200, { analysis });
   } catch (err) {

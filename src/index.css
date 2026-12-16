@@ -79,8 +79,46 @@
   animation: pulse-ring 1.6s ease-in-out infinite;
 }
 
+@keyframes thought-bob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes cursor-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.animate-thought-bob {
+  animation: thought-bob 2.2s ease-in-out infinite;
+}
+
+.animate-thought-bob-delayed-1 {
+  animation: thought-bob 2.2s ease-in-out 0.28s infinite;
+}
+
+.animate-thought-bob-delayed-2 {
+  animation: thought-bob 2.2s ease-in-out 0.56s infinite;
+}
+
+.animate-cursor-blink {
+  animation: cursor-blink 0.9s steps(1, end) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-turn-glow {
+  .animate-turn-glow,
+  .animate-thought-bob,
+  .animate-thought-bob-delayed-1,
+  .animate-thought-bob-delayed-2,
+  .animate-cursor-blink {
     animation: none;
   }
 }

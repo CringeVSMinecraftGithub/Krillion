@@ -6,6 +6,7 @@ interface DepthVisualizerProps {
   players: PlayerInfo[];
   myPlayerId: string;
   totalRounds: number;
+  targetDepthMeters?: number;
 }
 
 const OCEAN_ZONES = [
@@ -20,8 +21,10 @@ export const DepthVisualizer: React.FC<DepthVisualizerProps> = ({
   players,
   myPlayerId,
   totalRounds,
+  targetDepthMeters,
 }) => {
-  const maxScaleMeters = Math.max(1000, totalRounds * 1000);
+  const hasGoal = typeof targetDepthMeters === 'number' && targetDepthMeters > 0;
+  const maxScaleMeters = hasGoal ? targetDepthMeters : Math.max(1000, totalRounds * 1000);
   const sorted = [...players].sort((a, b) => b.depthMeters - a.depthMeters);
   const topDepth = sorted[0]?.depthMeters ?? 0;
 
@@ -32,13 +35,24 @@ export const DepthVisualizer: React.FC<DepthVisualizerProps> = ({
           <Waves className="w-4 h-4 text-teal-400 shrink-0" />
           <h3 className="text-sm font-semibold text-slate-100">Tiefsee-Tauchprofil</h3>
         </div>
-        <span className="text-xs font-mono tabular-nums text-slate-400">
-          Max. {maxScaleMeters.toLocaleString('de-DE')} m
+        <span
+          className={`text-xs font-mono tabular-nums ${
+            hasGoal ? 'text-amber-300 font-semibold' : 'text-slate-400'
+          }`}
+        >
+          {hasGoal ? 'Ziel: ' : 'Max. '}
+          {maxScaleMeters.toLocaleString('de-DE')} m
         </span>
       </div>
 
       {/* Horizontal oceanic depth track */}
       <div className="relative h-28 rounded-lg overflow-hidden border border-slate-800 bg-gradient-to-b from-[#0C223B] via-[#091629] to-[#050A14] px-3 py-2">
+        {hasGoal && (
+          <div
+            aria-hidden="true"
+            className="absolute right-3 inset-y-0 border-r-2 border-dashed border-amber-400/55 pointer-events-none z-0"
+          />
+        )}
         {/* Depth grid markers */}
         <div className="absolute inset-x-0 top-0 bottom-0 flex justify-between px-3 pointer-events-none">
           {OCEAN_ZONES.map((zone, idx) => {

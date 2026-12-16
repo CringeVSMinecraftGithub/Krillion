@@ -31,9 +31,11 @@ export default function App() {
     playerToken,
     playerName,
     setPlayerName,
+    transport,
     connected,
     reconnecting,
     roomState,
+    liveTypingPreview,
     lastWordFeedback,
     toasts,
     serverOffsetMs,
@@ -223,6 +225,8 @@ export default function App() {
         {roomState ? (
           <GameArena
             room={roomState}
+            transport={transport}
+            liveTypingPreview={liveTypingPreview}
             serverOffsetMs={serverOffsetMs}
             lastWordFeedback={lastWordFeedback}
             onSendMessage={sendMessage}

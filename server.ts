@@ -5,7 +5,7 @@ import http from 'http';
 import path from 'path';
 import { WebSocketServer } from 'ws';
 import { germanDict } from './server/germanDictionary.ts';
-import { ALL_PROMPTS_COUNT } from './server/promptBank.ts';
+import { ALL_PROMPTS_COUNT, warmupPromptVocabulary } from './server/promptBank.ts';
 import { RoomManager } from './server/roomManager.ts';
 import {
   StorageUnavailableError,
@@ -174,6 +174,7 @@ async function bootstrap() {
     const customWords = Array.isArray(req.body?.customWords)
       ? req.body.customWords.map((w: unknown) => String(w))
       : [];
+    warmupPromptVocabulary();
     const analysis = germanDict.analyzeWord(word, customWords);
     res.json({ analysis });
   });
@@ -314,6 +315,7 @@ async function bootstrap() {
     console.log(`KrillTiefe Server läuft auf http://0.0.0.0:${port}`);
     setTimeout(() => {
       try {
+        warmupPromptVocabulary();
         germanDict.warmup();
       } catch {}
       void roomManager.warmupFromStorage();

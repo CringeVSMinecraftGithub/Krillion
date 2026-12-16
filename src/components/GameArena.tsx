@@ -6,37 +6,52 @@ import {
   Copy,
   Crown,
   Flame,
+  Forward,
   Heart,
   Link2,
+  Loader2,
   LogOut,
   Pause,
   Play,
+  Repeat2,
   RotateCcw,
   Send,
+  ShieldCheck,
   SkipForward,
   Skull,
   Sparkles,
   Square,
+  Timer,
   Trophy,
   UserX,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import {
-  RARITY_LABELS,
+  JOKER_CATALOG,
+  MAX_JOKERS_PER_PLAYER,
   type ClientToServerMessage,
+  type JokerDefinition,
+  type JokerType,
   type PlayerInfo,
+  type PlayerJoker,
   type RarityTier,
   type RoomSettings,
   type RoomStatePayload,
+  type TypingPreviewState,
   type WordValidationResult,
 } from '../shared/types.ts';
 import { soundFX } from '../utils/sound.ts';
 import { DepthVisualizer } from './DepthVisualizer.tsx';
 import { LobbySettingsPanel } from './LobbySettingsPanel.tsx';
 
+const MAX_PLAYER_LIVES = 6;
+
 interface GameArenaProps {
   room: RoomStatePayload;
+  transport: 'detecting' | 'ws' | 'http';
+  liveTypingPreview: TypingPreviewState | null;
   serverOffsetMs: number;
   lastWordFeedback: WordValidationResult | null;
   onSendMessage: (msg: ClientToServerMessage) => boolean;
@@ -60,8 +75,74 @@ function getTierColor(tier: RarityTier): string {
   }
 }
 
+function renderJokerIcon(type: JokerType, className = 'w-4 h-4') {
+  switch (type) {
+    case 'skip_pass':
+      return <Forward className={className} />;
+    case 'safe_round':
+      return <ShieldCheck className={className} />;
+    case 'extra_life':
+      return <Heart className={`${className} fill-current`} />;
+    case 'double_turn':
+      return <Repeat2 className={className} />;
+    case 'extra_time':
+      return <Timer className={className} />;
+    case 'double_points':
+      return <Zap className={className} />;
+  }
+}
+
+function getJokerAccentClasses(accent: JokerDefinition['accent']) {
+  switch (accent) {
+    case 'cyan':
+      return {
+        button: 'bg-[#00F5D4]/12 border-[#00F5D4]/50 text-cyan-100 hover:bg-[#00F5D4]/20 hover:border-[#00F5D4]',
+        icon: 'text-[#00F5D4]',
+        hint: 'text-cyan-300/85',
+        selected: 'ring-2 ring-[#00F5D4]',
+      };
+    case 'emerald':
+      return {
+        button: 'bg-emerald-500/12 border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/20 hover:border-emerald-300',
+        icon: 'text-emerald-300',
+        hint: 'text-emerald-300/85',
+        selected: 'ring-2 ring-emerald-300',
+      };
+    case 'rose':
+      return {
+        button: 'bg-[#FF2A85]/12 border-[#FF2A85]/50 text-rose-100 hover:bg-[#FF2A85]/20 hover:border-[#FF2A85]',
+        icon: 'text-[#FF2A85]',
+        hint: 'text-rose-300/85',
+        selected: 'ring-2 ring-[#FF2A85]',
+      };
+    case 'violet':
+      return {
+        button: 'bg-violet-500/15 border-violet-400/55 text-violet-100 hover:bg-violet-500/25 hover:border-violet-300',
+        icon: 'text-violet-300',
+        hint: 'text-violet-300/85',
+        selected: 'ring-2 ring-violet-300',
+      };
+    case 'sky':
+      return {
+        button: 'bg-sky-500/12 border-sky-400/50 text-sky-100 hover:bg-sky-500/20 hover:border-sky-300',
+        icon: 'text-sky-300',
+        hint: 'text-sky-300/85',
+        selected: 'ring-2 ring-sky-300',
+      };
+    case 'amber':
+      return {
+        button: 'bg-amber-400/12 border-amber-400/55 text-amber-100 hover:bg-amber-400/20 hover:border-amber-300',
+        icon: 'text-amber-300',
+        hint: 'text-amber-300/85',
+        selected: 'ring-2 ring-amber-300',
+      };
+  }
+}
+
 export const GameArena: React.FC<GameArenaProps> = ({
   room,
+  transport,
+  liveTypingPreview,
   serverOffsetMs,
   lastWordFeedback,
   onSendMessage,
@@ -73,6 +154,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const isHost = Boolean(me?.isHost);
   const isMyTurn = room.phase === 'PLAYING' && room.activePlayerId === room.myPlayerId;
   const activePlayer = room.players.find((p) => p.id === room.activePlayerId);
+  const targetDepthMeters = room.settings.targetDepthMeters ?? 20000;
+  const jokersEnabled = room.settings.enableJokers ?? true;
+  const myJokers = room.myJokers ?? [];
 
   const [wordInput, setWordInput] = useState('');
   const [nameEdit, setNameEdit] = useState(me?.name ?? '');
@@ -80,12 +164,22 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isShaking, setIsShaking] = useState(false);
+  const [selectedDoubleTurnJokerId, setSelectedDoubleTurnJokerId] = useState<string | null>(null);
+  const [pendingWord, setPendingWord] = useState<string | null>(null);
+  const [localRejection, setLocalRejection] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
+  const pendingWordTimerRef = useRef<number | null>(null);
   const lastTickSecRef = useRef<number | null>(null);
   const prevTurnNumberRef = useRef<number>(0);
   const prevEventIdRef = useRef<number>(0);
+  const jokerRoomCodeRef = useRef<string>(room.code);
+  const seenJokerIdsRef = useRef<Set<string> | null>(null);
+  const typingThrottleTimerRef = useRef<number | null>(null);
+  const typingLastSentAtRef = useRef<number>(0);
+  const typingLastSentTextRef = useRef<string>('');
+  const typingPendingTextRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (me?.name) setNameEdit(me.name);
@@ -124,35 +218,118 @@ export const GameArena: React.FC<GameArenaProps> = ({
     }
   }, [room.phase, isMyTurn, room.turnNumber]);
 
+  const clearPendingWord = () => {
+    if (pendingWordTimerRef.current !== null) {
+      window.clearTimeout(pendingWordTimerRef.current);
+      pendingWordTimerRef.current = null;
+    }
+    setPendingWord(null);
+  };
+
+  const triggerInputShake = () => {
+    setIsShaking(true);
+    if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+    shakeTimerRef.current = window.setTimeout(() => {
+      setIsShaking(false);
+    }, 320);
+  };
+
   // Trigger visual shake without unmounting input or deleting what user is typing next
   useEffect(() => {
+    clearPendingWord();
     if (lastWordFeedback && !lastWordFeedback.accepted) {
-      setIsShaking(true);
-      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
-      shakeTimerRef.current = window.setTimeout(() => {
-        setIsShaking(false);
-      }, 320);
+      setLocalRejection(null);
+      triggerInputShake();
       if (document.activeElement !== inputRef.current) {
         inputRef.current?.focus();
       }
     }
   }, [lastWordFeedback]);
 
+  const cancelTypingThrottle = () => {
+    if (typingThrottleTimerRef.current !== null) {
+      window.clearTimeout(typingThrottleTimerRef.current);
+      typingThrottleTimerRef.current = null;
+    }
+    typingPendingTextRef.current = null;
+  };
+
+  useEffect(() => {
+    cancelTypingThrottle();
+    clearPendingWord();
+    setLocalRejection(null);
+    typingLastSentAtRef.current = 0;
+    typingLastSentTextRef.current = '';
+    if (!isMyTurn) {
+      setWordInput('');
+    }
+  }, [isMyTurn, room.turnNumber, room.code, room.phase]);
+
   useEffect(() => {
     return () => {
       if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+      if (pendingWordTimerRef.current !== null) window.clearTimeout(pendingWordTimerRef.current);
+      cancelTypingThrottle();
     };
   }, []);
 
-  // Life-lost sound effect on turn events
+  // Sound effects on turn events (life lost + joker used)
   useEffect(() => {
     const ev = room.lastTurnEvent;
     if (!ev || ev.id === prevEventIdRef.current) return;
     prevEventIdRef.current = ev.id;
     if (ev.type === 'life_lost' || ev.type === 'eliminated') {
       soundFX.playLifeLost();
+    } else if (ev.type === 'joker_used') {
+      soundFX.playJokerUse();
     }
   }, [room.lastTurnEvent]);
+
+  // Notify + chime whenever a brand-new joker is earned during play
+  useEffect(() => {
+    const jokers = room.myJokers ?? [];
+    if (jokerRoomCodeRef.current !== room.code) {
+      jokerRoomCodeRef.current = room.code;
+      seenJokerIdsRef.current = new Set(jokers.map((j) => j.id));
+      setSelectedDoubleTurnJokerId(null);
+      return;
+    }
+    if (room.phase === 'LOBBY' || room.phase === 'COUNTDOWN') {
+      seenJokerIdsRef.current = new Set(jokers.map((j) => j.id));
+      setSelectedDoubleTurnJokerId(null);
+      return;
+    }
+    if (seenJokerIdsRef.current === null) {
+      seenJokerIdsRef.current = new Set(jokers.map((j) => j.id));
+      return;
+    }
+    const seen = seenJokerIdsRef.current;
+    const newlyEarned: PlayerJoker[] = [];
+    for (const j of jokers) {
+      if (!seen.has(j.id)) {
+        seen.add(j.id);
+        newlyEarned.push(j);
+      }
+    }
+    if (newlyEarned.length > 0 && room.phase === 'PLAYING') {
+      soundFX.playJokerGain();
+      for (const j of newlyEarned) {
+        const def = JOKER_CATALOG[j.type];
+        if (def) {
+          onNotify(`Neuer Joker: ${def.label} – ${def.shortHint}!`, 'success');
+        }
+      }
+    }
+  }, [room.code, room.phase, room.myJokers, onNotify]);
+
+  // Close target picker if the selected double_turn joker was consumed or match paused
+  useEffect(() => {
+    if (!selectedDoubleTurnJokerId) return;
+    const stillOwned = (room.myJokers ?? []).some((j) => j.id === selectedDoubleTurnJokerId);
+    if (!stillOwned || room.phase !== 'PLAYING') {
+      setSelectedDoubleTurnJokerId(null);
+    }
+  }, [selectedDoubleTurnJokerId, room.myJokers, room.phase]);
 
   const syncedNow = nowMs + serverOffsetMs;
   const activeEndsAt = room.turnEndsAt ?? room.roundEndsAt;
@@ -220,13 +397,151 @@ export const GameArena: React.FC<GameArenaProps> = ({
     }
   };
 
+  const emitTypingPreview = (rawText: string) => {
+    if (!isMyTurn || room.phase !== 'PLAYING') return;
+    const text = rawText.slice(0, 48);
+    if (text === typingLastSentTextRef.current && typingPendingTextRef.current === null) return;
+    const intervalMs = transport === 'http' ? 380 : 90;
+    const now = Date.now();
+    const elapsed = now - typingLastSentAtRef.current;
+
+    const flush = (val: string) => {
+      typingThrottleTimerRef.current = null;
+      typingPendingTextRef.current = null;
+      if (val === typingLastSentTextRef.current) return;
+      typingLastSentAtRef.current = Date.now();
+      typingLastSentTextRef.current = val;
+      onSendMessage({ type: 'typing_preview', text: val });
+    };
+
+    if (elapsed >= intervalMs && typingThrottleTimerRef.current === null) {
+      flush(text);
+    } else {
+      typingPendingTextRef.current = text;
+      if (typingThrottleTimerRef.current === null) {
+        const delay = Math.max(20, intervalMs - elapsed);
+        typingThrottleTimerRef.current = window.setTimeout(() => {
+          const pending = typingPendingTextRef.current;
+          if (pending !== null) flush(pending);
+        }, delay);
+      }
+    }
+  };
+
   const handleSubmitWord = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = wordInput.trim();
+    const clean = wordInput.replace(/\s+/g, ' ').trim();
     if (!clean || !isMyTurn) return;
-    onSendMessage({ type: 'submit_word', word: clean });
+
+    const minLen = room.settings.minWordLength || 2;
+    const maxLen = room.settings.maxWordLength || 48;
+    if (clean.length < minLen) {
+      triggerInputShake();
+      soundFX.playRejected();
+      setLocalRejection(`Zu kurz (mind. ${minLen} Zeichen).`);
+      inputRef.current?.focus();
+      return;
+    }
+    if (clean.length > maxLen) {
+      triggerInputShake();
+      soundFX.playRejected();
+      setLocalRejection(`Zu lang (max. ${maxLen} Zeichen).`);
+      inputRef.current?.focus();
+      return;
+    }
+    const cleanLower = clean.toLowerCase();
+    if (
+      room.usedWordsInRound.some(
+        (w) => w.word.replace(/\s+/g, ' ').trim().toLowerCase() === cleanLower
+      )
+    ) {
+      triggerInputShake();
+      soundFX.playRejected();
+      setLocalRejection(`„${clean}“ wurde schon genannt!`);
+      setWordInput('');
+      inputRef.current?.focus();
+      return;
+    }
+
+    cancelTypingThrottle();
+    if (typingLastSentTextRef.current !== '') {
+      typingLastSentTextRef.current = '';
+      typingLastSentAtRef.current = Date.now();
+      // Skip redundant clear POST in HTTP mode to avoid CAS conflict with submit_word
+      if (transport !== 'http') {
+        onSendMessage({ type: 'typing_preview', text: '' });
+      }
+    }
+
+    const sent = onSendMessage({ type: 'submit_word', word: clean });
+    if (!sent) {
+      triggerInputShake();
+      soundFX.playRejected();
+      setLocalRejection('Verbindung kurz weg – bitte nochmal senden.');
+      inputRef.current?.focus();
+      return;
+    }
+
+    setLocalRejection(null);
+    setPendingWord(clean);
+    if (pendingWordTimerRef.current !== null) window.clearTimeout(pendingWordTimerRef.current);
+    pendingWordTimerRef.current = window.setTimeout(() => {
+      pendingWordTimerRef.current = null;
+      setPendingWord(null);
+    }, 3200);
     setWordInput('');
     inputRef.current?.focus();
+  };
+
+  const eligibleDoubleTurnTargets = room.players.filter(
+    (p) =>
+      p.id !== room.myPlayerId &&
+      !p.eliminated &&
+      !p.isSafeThisRound &&
+      (p.extraTurnsOwed ?? 0) < 1
+  );
+
+  const getJokerDisabledReason = (joker: PlayerJoker): string | null => {
+    if (room.phase !== 'PLAYING') return 'Pausiert';
+    const def = JOKER_CATALOG[joker.type];
+    if (!def) return 'Unbekannt';
+    if (def.requiresOwnTurn && !isMyTurn) return 'In deinem Zug';
+    if (joker.type === 'safe_round' && me?.isSafeThisRound) return 'Schon sicher';
+    if (joker.type === 'extra_life' && (me?.lives ?? 0) >= MAX_PLAYER_LIVES) return 'Max. Leben';
+    if (joker.type === 'double_points' && me?.doublePointsActive) return 'Aktiv';
+    if (joker.type === 'double_turn' && eligibleDoubleTurnTargets.length === 0) return 'Kein Ziel';
+    return null;
+  };
+
+  const handleJokerClick = (joker: PlayerJoker) => {
+    if (getJokerDisabledReason(joker)) return;
+    if (joker.type === 'double_turn') {
+      if (eligibleDoubleTurnTargets.length === 1) {
+        setSelectedDoubleTurnJokerId(null);
+        onSendMessage({
+          type: 'use_joker',
+          jokerId: joker.id,
+          targetPlayerId: eligibleDoubleTurnTargets[0].id,
+        });
+        if (isMyTurn) inputRef.current?.focus();
+      } else {
+        setSelectedDoubleTurnJokerId((prev) => (prev === joker.id ? null : joker.id));
+      }
+      return;
+    }
+    setSelectedDoubleTurnJokerId(null);
+    onSendMessage({ type: 'use_joker', jokerId: joker.id });
+    if (isMyTurn && joker.type !== 'skip_pass' && joker.type !== 'safe_round') {
+      inputRef.current?.focus();
+    }
+  };
+
+  const handleConfirmDoubleTurnTarget = (targetPlayerId: string) => {
+    if (!selectedDoubleTurnJokerId) return;
+    const jokerId = selectedDoubleTurnJokerId;
+    setSelectedDoubleTurnJokerId(null);
+    onSendMessage({ type: 'use_joker', jokerId, targetPlayerId });
+    if (isMyTurn) inputRef.current?.focus();
   };
 
   const handleNameSave = (e: React.FormEvent) => {
@@ -242,11 +557,16 @@ export const GameArena: React.FC<GameArenaProps> = ({
   };
 
   const sortedPlayers = [...room.players].sort((a, b) => {
+    if (room.phase === 'GAME_OVER' && room.gameWinner) {
+      if (a.id === room.gameWinner.id) return -1;
+      if (b.id === room.gameWinner.id) return 1;
+    }
     if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+    if (b.depthMeters !== a.depthMeters) return b.depthMeters - a.depthMeters;
     return b.score - a.score;
   });
 
-  const turnDurationMs = (room.settings.turnDurationSec || 8) * 1000;
+  const turnDurationMs = room.turnDurationMs ?? (room.settings.turnDurationSec || 8) * 1000;
   const progressPct =
     room.phase === 'PLAYING'
       ? Math.min(100, Math.max(0, (remainingMs / turnDurationMs) * 100))
@@ -256,6 +576,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
   // ========================== LOBBY VIEW ==========================
   if (room.phase === 'LOBBY') {
+    const unreadyPlayers = room.players.filter((p) => !p.isHost && !p.isReady);
+    const readyCount = room.players.length - unreadyPlayers.length;
+    const canHostStart = unreadyPlayers.length === 0;
+
     return (
       <div className="max-w-6xl mx-auto w-full flex flex-col gap-6">
         {/* Compact Neon Lobby Header */}
@@ -265,7 +589,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           className="bg-[#0B1022]/90 border border-slate-800/90 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
         >
           <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
               <span>{room.settings.isPublic ? 'Öffentlich' : 'Privat'}</span>
               <span>·</span>
               <span className="font-mono tabular-nums">
@@ -275,6 +599,16 @@ export const GameArena: React.FC<GameArenaProps> = ({
               <span className="font-mono tabular-nums">{room.settings.turnDurationSec}s Zug</span>
               <span>·</span>
               <span className="font-mono tabular-nums">{room.settings.startingLives} ❤️</span>
+              {targetDepthMeters > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="font-mono tabular-nums text-amber-300/90">
+                    Ziel {targetDepthMeters.toLocaleString('de-DE')} m
+                  </span>
+                </>
+              )}
+              <span>·</span>
+              <span>Joker {jokersEnabled ? 'an' : 'aus'}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-50">
               Lobby{' '}
@@ -335,9 +669,15 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   <Users className="w-4 h-4 text-[#00F5D4]" />
                   <h2 className="text-base font-bold text-slate-100">Spieler</h2>
                 </div>
-                <span className="text-xs font-mono tabular-nums text-slate-400">
-                  {room.players.length}/{room.settings.maxPlayers}
-                </span>
+                <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-400">
+                  <span className={canHostStart ? 'text-[#00F5D4] font-semibold' : 'text-amber-300'}>
+                    {readyCount}/{room.players.length} bereit
+                  </span>
+                  <span className="text-slate-600">·</span>
+                  <span>
+                    {room.players.length}/{room.settings.maxPlayers}
+                  </span>
+                </div>
               </div>
 
               <form onSubmit={handleNameSave} className="flex gap-2">
@@ -422,16 +762,37 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
               <div className="pt-2">
                 {isHost ? (
-                  <motion.button
-                    whileHover={{ scale: 1.01 }}
-                    whileTap={{ scale: 0.98 }}
-                    type="button"
-                    onClick={() => onSendMessage({ type: 'start_game' })}
-                    className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#00F5D4] to-cyan-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-cyan-500/20 flex items-center justify-center gap-2"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    <span>Spiel starten</span>
-                  </motion.button>
+                  <div className="flex flex-col gap-2">
+                    <motion.button
+                      whileHover={canHostStart ? { scale: 1.01 } : undefined}
+                      whileTap={canHostStart ? { scale: 0.98 } : undefined}
+                      type="button"
+                      disabled={!canHostStart}
+                      onClick={() => onSendMessage({ type: 'start_game' })}
+                      className={`w-full py-3.5 px-4 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4] ${
+                        canHostStart
+                          ? 'bg-gradient-to-r from-[#00F5D4] to-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/20'
+                          : 'bg-slate-800/90 text-slate-400 border border-slate-700 cursor-not-allowed'
+                      }`}
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>
+                        {canHostStart
+                          ? 'Spiel starten'
+                          : `Warte auf Bereit (${readyCount}/${room.players.length})`}
+                      </span>
+                    </motion.button>
+                    {!canHostStart && (
+                      <p className="text-xs text-amber-300/90 text-center">
+                        Noch nicht bereit:{' '}
+                        {unreadyPlayers
+                          .slice(0, 3)
+                          .map((p) => p.name)
+                          .join(', ')}
+                        {unreadyPlayers.length > 3 ? ` +${unreadyPlayers.length - 3}` : ''}
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <motion.button
                     whileHover={{ scale: 1.01 }}
@@ -468,7 +829,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
   // ========================== GAME OVER VIEW ==========================
   if (room.phase === 'GAME_OVER') {
-    const winner = sortedPlayers[0];
+    const winner = room.gameWinner ?? sortedPlayers[0];
     return (
       <div className="max-w-4xl mx-auto w-full flex flex-col gap-6">
         <motion.div
@@ -486,6 +847,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
             <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-50 mt-1">
               {winner ? `${winner.name} gewinnt!` : 'Runde beendet'}
             </h1>
+            {room.winReason === 'depth_reached' && targetDepthMeters > 0 && (
+              <p className="text-xs font-semibold text-amber-300 mt-1.5">
+                Ziel von {targetDepthMeters.toLocaleString('de-DE')} m erreicht!
+              </p>
+            )}
+            {room.winReason === 'last_standing' && (
+              <p className="text-xs font-semibold text-amber-300 mt-1.5">Als Letztes übrig!</p>
+            )}
             {winner && (
               <p className="text-sm font-mono tabular-nums text-slate-300 mt-1">
                 {winner.depthMeters.toLocaleString('de-DE')} m · {winner.score} Pkt
@@ -522,6 +891,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           players={room.players}
           myPlayerId={room.myPlayerId}
           totalRounds={room.settings.totalRounds}
+          targetDepthMeters={targetDepthMeters}
         />
 
         <div className="bg-[#0B1022]/90 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
@@ -589,11 +959,24 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const minLenRequired = room.settings.minWordLength || 2;
   const trimmedLen = wordInput.replace(/\s+/g, ' ').trim().length;
 
+  const activePreviewText =
+    room.phase === 'PLAYING' && room.activePlayerId
+      ? liveTypingPreview &&
+        liveTypingPreview.playerId === room.activePlayerId &&
+        liveTypingPreview.turnNumber === room.turnNumber
+        ? liveTypingPreview.text
+        : room.typingPreview &&
+            room.typingPreview.playerId === room.activePlayerId &&
+            room.typingPreview.turnNumber === room.turnNumber
+          ? room.typingPreview.text
+          : ''
+      : '';
+
   return (
     <div className="max-w-6xl mx-auto w-full flex flex-col gap-4 sm:gap-5">
       {/* Compact Arcade HUD */}
       <div className="bg-[#0B1022]/90 border border-slate-800/90 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-semibold">
           <span className="px-2.5 py-1 rounded-lg bg-[#00F5D4]/10 border border-[#00F5D4]/30 text-[#00F5D4] font-mono tabular-nums">
             Frage {room.currentRound}/{room.settings.totalRounds}
           </span>
@@ -603,6 +986,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
               <span className="text-slate-600 hidden sm:inline">·</span>
               <span className="text-slate-400 hidden sm:inline">
                 {room.currentPrompt.categoryLabel}
+              </span>
+            </>
+          )}
+          {targetDepthMeters > 0 && (
+            <>
+              <span className="text-slate-600">·</span>
+              <span className="text-amber-300/90 font-mono tabular-nums text-xs">
+                Ziel {targetDepthMeters.toLocaleString('de-DE')} m
               </span>
             </>
           )}
@@ -727,7 +1118,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   </span>
                 </div>
                 <span className="text-xs font-mono tabular-nums font-bold text-[#00F5D4] shrink-0">
-                  {p.depthMeters} m
+                  {p.depthMeters.toLocaleString('de-DE')} m
                 </span>
               </div>
 
@@ -784,6 +1175,52 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   <span className="text-[11px] text-slate-500">Wartet</span>
                 )}
               </div>
+
+              {isTurn && !isMe && activePreviewText.trim().length > 0 && (
+                <div className="mt-2 px-2.5 py-1 rounded-xl bg-[#0F1B33] border border-slate-700/80 flex items-center gap-1.5 text-[11px] text-slate-200 min-w-0">
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: p.color }}
+                  />
+                  <span className="truncate font-mono">{activePreviewText}</span>
+                </div>
+              )}
+
+              {!p.eliminated &&
+                (p.isSafeThisRound ||
+                  p.extraTurnsOwed > 0 ||
+                  p.doublePointsActive ||
+                  (jokersEnabled && p.jokerCount > 0)) && (
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-2 pt-2 border-t border-slate-800/70 text-[10px] font-semibold">
+                    {p.isSafeThisRound && (
+                      <span className="inline-flex items-center gap-1 text-emerald-300">
+                        <ShieldCheck className="w-3 h-3 shrink-0" />
+                        Sicher
+                      </span>
+                    )}
+                    {p.extraTurnsOwed > 0 && (
+                      <span className="inline-flex items-center gap-1 text-violet-300">
+                        <Repeat2 className="w-3 h-3 shrink-0" />
+                        2× dran
+                      </span>
+                    )}
+                    {p.doublePointsActive && (
+                      <span className="inline-flex items-center gap-1 text-amber-300">
+                        <Zap className="w-3 h-3 shrink-0" />
+                        2× Tiefe
+                      </span>
+                    )}
+                    {jokersEnabled && p.jokerCount > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1 text-slate-400 font-mono tabular-nums ml-auto"
+                        title={`${p.jokerCount} Joker`}
+                      >
+                        <Sparkles className="w-3 h-3 text-violet-300/80 shrink-0" />
+                        {p.jokerCount}
+                      </span>
+                    )}
+                  </div>
+                )}
             </motion.div>
           );
         })}
@@ -927,7 +1364,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   className={`self-start inline-flex flex-wrap items-center gap-2 text-xs font-bold px-3.5 py-1.5 rounded-xl border ${
                     room.lastTurnEvent.type === 'accepted'
                       ? 'bg-[#00F5D4]/12 border-[#00F5D4]/35 text-[#00F5D4]'
-                      : 'bg-[#FF2A85]/15 border-[#FF2A85]/40 text-[#FF2A85]'
+                      : room.lastTurnEvent.type === 'joker_used'
+                        ? 'bg-violet-500/15 border-violet-400/45 text-violet-100'
+                        : 'bg-[#FF2A85]/15 border-[#FF2A85]/40 text-[#FF2A85]'
                   }`}
                 >
                   {room.lastTurnEvent.type === 'accepted' ? (
@@ -935,14 +1374,29 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       <Zap className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {room.lastTurnEvent.playerName}: „{room.lastTurnEvent.word}“ (+
-                        {(room.lastTurnEvent.points ?? 0) * 10} m)
+                        {((room.lastTurnEvent.points ?? 0) * 10).toLocaleString('de-DE')} m)
                       </span>
+                      {room.lastTurnEvent.wasDoubled && (
+                        <span className="text-amber-300 font-extrabold">2×</span>
+                      )}
                       {room.lastTurnEvent.autoCorrectedFrom && (
                         <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
                           <Sparkles className="w-3 h-3" />
                           korrigiert von „{room.lastTurnEvent.autoCorrectedFrom}“
                         </span>
                       )}
+                    </>
+                  ) : room.lastTurnEvent.type === 'joker_used' ? (
+                    <>
+                      {room.lastTurnEvent.jokerType ? (
+                        renderJokerIcon(room.lastTurnEvent.jokerType, 'w-3.5 h-3.5 text-violet-300 shrink-0')
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                      )}
+                      <span>
+                        {room.lastTurnEvent.message ||
+                          `${room.lastTurnEvent.playerName} nutzt einen Joker!`}
+                      </span>
                     </>
                   ) : (
                     <>
@@ -1026,16 +1480,21 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     )}
                   </div>
 
-                  {/* Length indicator */}
-                  <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        trimmedLen >= minLenRequired ? 'bg-[#00F5D4]' : 'bg-slate-600'
-                      }`}
-                    />
-                    <span className="text-slate-400">
-                      {trimmedLen}/{minLenRequired}+
+                  {/* Live preview hint + Length indicator */}
+                  <div className="flex items-center gap-2.5 shrink-0 text-[11px]">
+                    <span className="hidden sm:inline text-slate-500">
+                      Live in deiner Gedankenblase
                     </span>
+                    <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          trimmedLen >= minLenRequired ? 'bg-[#00F5D4]' : 'bg-slate-600'
+                        }`}
+                      />
+                      <span className="text-slate-400">
+                        {trimmedLen}/{minLenRequired}+
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -1048,7 +1507,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     ref={inputRef}
                     type="text"
                     value={wordInput}
-                    onChange={(e) => setWordInput(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      if (localRejection) setLocalRejection(null);
+                      setWordInput(next);
+                      emitTypingPreview(next);
+                    }}
                     autoComplete="off"
                     autoCorrect="off"
                     spellCheck={false}
@@ -1078,44 +1542,238 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   </motion.button>
                 </div>
 
-                {lastWordFeedback && !lastWordFeedback.accepted && (
+                {localRejection ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#FF2A85] font-semibold">
-                    <span>{lastWordFeedback.reason} (Weiter tippen!)</span>
-                    {lastWordFeedback.suggestion && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWordInput(lastWordFeedback.suggestion ?? '');
-                          inputRef.current?.focus();
-                        }}
-                        className="text-[#00F5D4] hover:underline"
-                      >
-                        Meintest du „{lastWordFeedback.suggestion}“?
-                      </button>
-                    )}
+                    <span>{localRejection} (Weiter tippen!)</span>
                   </div>
+                ) : pendingWord ? (
+                  <div className="flex items-center gap-1.5 text-xs text-cyan-300/90 font-semibold">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none shrink-0" />
+                    <span>Prüfe „{pendingWord}“...</span>
+                  </div>
+                ) : (
+                  lastWordFeedback &&
+                  !lastWordFeedback.accepted && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#FF2A85] font-semibold">
+                      <span>{lastWordFeedback.reason} (Weiter tippen!)</span>
+                      {lastWordFeedback.suggestion && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const suggestion = lastWordFeedback.suggestion ?? '';
+                            setLocalRejection(null);
+                            setWordInput(suggestion);
+                            emitTypingPreview(suggestion);
+                            inputRef.current?.focus();
+                          }}
+                          className="text-[#00F5D4] hover:underline"
+                        >
+                          Meintest du „{lastWordFeedback.suggestion}“?
+                        </button>
+                      )}
+                    </div>
+                  )
                 )}
               </motion.form>
             ) : (
-              <div className="rounded-2xl bg-[#070B18] border border-slate-800 p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span
-                    className="w-3 h-3 rounded-full animate-ping"
-                    style={{ backgroundColor: activePlayer?.color || '#FF2A85' }}
-                  />
-                  <span className="text-sm sm:text-base font-bold text-slate-100">
-                    {activePlayer
-                      ? isFinalCheck
-                        ? `${activePlayer.name} muss noch nachziehen...`
-                        : `${activePlayer.name} ist am Zug...`
-                      : 'Nächster Zug...'}
+              /* Live Thought Bubble ("Gedankenblase") while another player types */
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3 px-0.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: activePlayer?.color || '#FF2A85' }}
+                    />
+                    <span>
+                      {activePlayer
+                        ? isFinalCheck
+                          ? `${activePlayer.name} muss noch nachziehen`
+                          : activePreviewText.trim().length > 0
+                            ? `${activePlayer.name} tippt...`
+                            : `${activePlayer.name} überlegt...`
+                        : 'Nächster Zug...'}
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums font-bold text-slate-400">
+                    {remainingFormatted}s
                   </span>
                 </div>
-                <span className="text-sm font-mono tabular-nums font-bold text-slate-300">
-                  {remainingFormatted}s
-                </span>
+
+                <div className="flex items-end gap-2 sm:gap-3.5">
+                  <div
+                    className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-[#0E172E] border-2 flex items-center justify-center font-display font-extrabold text-base sm:text-lg text-slate-50 shrink-0"
+                    style={{
+                      borderColor: activePlayer?.color || '#FF2A85',
+                      boxShadow: `0 0 18px -4px ${activePlayer?.color || '#FF2A85'}80`,
+                    }}
+                    aria-hidden="true"
+                  >
+                    {(activePlayer?.name || '?').slice(0, 1).toUpperCase()}
+                  </div>
+
+                  <div className="flex items-end gap-1 sm:gap-1.5 pb-1.5 shrink-0" aria-hidden="true">
+                    <span className="w-2 h-2 rounded-full bg-[#101A33] border border-slate-500/80 animate-thought-bob" />
+                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#101A33] border border-slate-500/80 mb-1 animate-thought-bob-delayed-1" />
+                    <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#101A33] border border-slate-500/80 mb-2 animate-thought-bob-delayed-2" />
+                  </div>
+
+                  <div
+                    className="flex-1 min-w-0 min-h-[58px] rounded-[28px] rounded-bl-[10px] bg-[#101A33] border-2 px-4 sm:px-5 py-3 flex items-center shadow-[0_12px_28px_-14px_rgba(0,0,0,0.75)]"
+                    style={{
+                      borderColor: activePlayer?.color
+                        ? `${activePlayer.color}88`
+                        : 'rgba(255,42,133,0.55)',
+                    }}
+                    aria-live="polite"
+                    aria-label={
+                      activePlayer ? `Gedankenblase von ${activePlayer.name}` : 'Gedankenblase'
+                    }
+                  >
+                    {activePreviewText.length > 0 ? (
+                      <p className="text-lg sm:text-xl font-bold text-slate-50 break-words leading-snug tracking-wide">
+                        <span>{activePreviewText}</span>
+                        <span
+                          aria-hidden="true"
+                          className="inline-block w-[2px] h-5 bg-[#00F5D4] ml-0.5 align-middle animate-cursor-blink"
+                        />
+                      </p>
+                    ) : (
+                      <p className="text-sm sm:text-base italic text-slate-400">
+                        {(activePlayer?.wrongAttemptsThisRound ?? 0) > 0
+                          ? 'hmm, nochmal überlegen...'
+                          : 'grübelt noch...'}
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
+
+            {/* Interactive Joker Bar */}
+            {jokersEnabled &&
+              (room.phase === 'PLAYING' || room.phase === 'PAUSED') &&
+              !me?.eliminated && (
+                <div className="pt-3 border-t border-slate-800/80 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                      <Sparkles className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                      <span>Deine Joker</span>
+                      <span className="font-mono tabular-nums text-slate-400 font-normal">
+                        {myJokers.length}/{MAX_JOKERS_PER_PLAYER}
+                      </span>
+                    </div>
+
+                    {(me?.doublePointsActive ||
+                      me?.isSafeThisRound ||
+                      (me?.extraTurnsOwed ?? 0) > 0) && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold">
+                        {me?.doublePointsActive && (
+                          <span className="inline-flex items-center gap-1 text-amber-300">
+                            <Zap className="w-3 h-3" />
+                            2× Tiefe aktiv
+                          </span>
+                        )}
+                        {me?.isSafeThisRound && (
+                          <span className="inline-flex items-center gap-1 text-emerald-300">
+                            <ShieldCheck className="w-3 h-3" />
+                            Diese Frage sicher
+                          </span>
+                        )}
+                        {(me?.extraTurnsOwed ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-1 text-violet-300">
+                            <Repeat2 className="w-3 h-3" />
+                            Du musst 2× antworten
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {myJokers.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Noch kein Joker – erscheint zufällig nach Treffern oder verlorenen Herzen.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {myJokers.map((joker) => {
+                        const def = JOKER_CATALOG[joker.type];
+                        if (!def) return null;
+                        const disabledReason = getJokerDisabledReason(joker);
+                        const isDisabled = Boolean(disabledReason);
+                        const isSelected = selectedDoubleTurnJokerId === joker.id;
+                        const styles = getJokerAccentClasses(def.accent);
+
+                        return (
+                          <button
+                            key={joker.id}
+                            type="button"
+                            disabled={isDisabled}
+                            title={def.description}
+                            aria-label={`${def.label}: ${disabledReason ?? def.description}`}
+                            onClick={() => handleJokerClick(joker)}
+                            className={`min-h-[48px] px-3.5 py-2 rounded-xl border text-left inline-flex items-center gap-2.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4] ${
+                              isDisabled
+                                ? 'bg-[#070B18] border-slate-800 text-slate-500 opacity-55 cursor-not-allowed'
+                                : `${styles.button} active:scale-[0.98] cursor-pointer ${
+                                    isSelected ? styles.selected : ''
+                                  }`
+                            }`}
+                          >
+                            <span className={isDisabled ? 'text-slate-600' : styles.icon}>
+                              {renderJokerIcon(joker.type, 'w-4 h-4 shrink-0')}
+                            </span>
+                            <span className="flex flex-col leading-tight">
+                              <span className="text-xs font-extrabold">{def.label}</span>
+                              <span
+                                className={`text-[10px] font-medium ${
+                                  isDisabled ? 'text-slate-500' : styles.hint
+                                }`}
+                              >
+                                {disabledReason ?? def.shortHint}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {selectedDoubleTurnJokerId && eligibleDoubleTurnTargets.length > 0 && (
+                    <div
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setSelectedDoubleTurnJokerId(null);
+                      }}
+                      className="rounded-xl bg-violet-950/40 border border-violet-400/40 px-3.5 py-2.5 flex flex-wrap items-center gap-2"
+                    >
+                      <span className="text-xs font-semibold text-violet-200 mr-1">
+                        Wer muss 2× antworten?
+                      </span>
+                      {eligibleDoubleTurnTargets.map((target) => (
+                        <button
+                          key={target.id}
+                          type="button"
+                          onClick={() => handleConfirmDoubleTurnTarget(target.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1022] border border-violet-400/50 hover:bg-violet-500/25 text-xs font-bold text-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: target.color }}
+                          />
+                          <span>{target.name}</span>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDoubleTurnJokerId(null)}
+                        className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-slate-400 hover:text-slate-100 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Abbrechen</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
             {/* Used Words Tokens in Current Question */}
             {room.usedWordsInRound.length > 0 && (
@@ -1154,6 +1812,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
         players={room.players}
         myPlayerId={room.myPlayerId}
         totalRounds={room.settings.totalRounds}
+        targetDepthMeters={targetDepthMeters}
       />
     </div>
   );

@@ -86,6 +86,8 @@ export interface RoomSettings {
   wordComplexity: WordComplexity;
   requiredAnswersPerRound: number;
   failureRule: FailureRule;
+  enableJokers: boolean;
+  targetDepthMeters: number;
   customWords: string[];
   customPrompts: string[];
 }
@@ -108,9 +110,107 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   wordComplexity: 'ausgewogen',
   requiredAnswersPerRound: 1,
   failureRule: 'weiterspielen',
+  enableJokers: true,
+  targetDepthMeters: 20000,
   customWords: [],
   customPrompts: [],
 };
+
+export type JokerType =
+  | 'skip_pass'
+  | 'safe_round'
+  | 'extra_life'
+  | 'double_turn'
+  | 'extra_time'
+  | 'double_points';
+
+export interface JokerDefinition {
+  type: JokerType;
+  label: string;
+  shortHint: string;
+  description: string;
+  requiresOwnTurn: boolean;
+  requiresTarget: boolean;
+  accent: 'cyan' | 'emerald' | 'rose' | 'amber' | 'violet' | 'sky';
+}
+
+export const MAX_JOKERS_PER_PLAYER = 3;
+
+export const JOKER_CATALOG: Record<JokerType, JokerDefinition> = {
+  skip_pass: {
+    type: 'skip_pass',
+    label: 'Weitergeben',
+    shortHint: 'Zug abgeben',
+    description: 'Gibt deinen Zug ohne Lebensverlust an die nächste Person weiter.',
+    requiresOwnTurn: true,
+    requiresTarget: false,
+    accent: 'cyan',
+  },
+  safe_round: {
+    type: 'safe_round',
+    label: 'Runde sicher',
+    shortHint: 'Frage aussetzen',
+    description: 'Schützt dich für diese gesamte Frage – du bist hier komplett raus.',
+    requiresOwnTurn: false,
+    requiresTarget: false,
+    accent: 'emerald',
+  },
+  extra_life: {
+    type: 'extra_life',
+    label: '+1 Leben',
+    shortHint: 'Sofort heilen',
+    description: 'Schenkt dir sofort ein zusätzliches Herz (bis max. 6 Leben).',
+    requiresOwnTurn: false,
+    requiresTarget: false,
+    accent: 'rose',
+  },
+  double_turn: {
+    type: 'double_turn',
+    label: 'Doppelzug',
+    shortHint: '2× antworten',
+    description: 'Wähle eine Person: Sie muss zweimal hintereinander antworten.',
+    requiresOwnTurn: false,
+    requiresTarget: true,
+    accent: 'violet',
+  },
+  extra_time: {
+    type: 'extra_time',
+    label: '+5 Sek.',
+    shortHint: 'Mehr Zeit',
+    description: 'Verlängert deinen laufenden Timer sofort um 5 Sekunden.',
+    requiresOwnTurn: true,
+    requiresTarget: false,
+    accent: 'sky',
+  },
+  double_points: {
+    type: 'double_points',
+    label: '2× Tiefe',
+    shortHint: 'Doppelte Meter',
+    description: 'Dein nächstes gültiges Wort bringt doppelte Punkte und Meter.',
+    requiresOwnTurn: false,
+    requiresTarget: false,
+    accent: 'amber',
+  },
+};
+
+export interface PlayerJoker {
+  id: string;
+  type: JokerType;
+  acquiredAt: number;
+}
+
+export interface TypingPreviewState {
+  playerId: string;
+  text: string;
+  turnNumber: number;
+  updatedAt: number;
+}
+
+export type MatchWinReason =
+  | 'depth_reached'
+  | 'last_standing'
+  | 'rounds_finished'
+  | 'ended_by_host';
 
 export type RarityTier =
   | 'krillion'
@@ -175,6 +275,10 @@ export interface PlayerInfo {
     points: number;
     tier: RarityTier;
   };
+  jokerCount: number;
+  isSafeThisRound: boolean;
+  extraTurnsOwed: number;
+  doublePointsActive: boolean;
 }
 
 export interface RoundPromptPublic {
@@ -228,13 +332,18 @@ export interface TurnWordEntry {
 
 export interface TurnEventNotice {
   id: number;
-  type: 'accepted' | 'life_lost' | 'eliminated' | 'new_prompt';
+  type: 'accepted' | 'life_lost' | 'eliminated' | 'new_prompt' | 'joker_used' | 'joker_earned';
   playerId: string;
   playerName: string;
   word?: string;
   points?: number;
   tier?: RarityTier;
   autoCorrectedFrom?: string;
+  wasDoubled?: boolean;
+  jokerType?: JokerType;
+  targetPlayerId?: string;
+  targetPlayerName?: string;
+  message?: string;
 }
 
 export type RoomPhase =
@@ -270,13 +379,17 @@ export interface RoomStatePayload {
   countdownEndsAt?: number;
   roundEndsAt?: number;
   turnEndsAt?: number;
+  turnDurationMs?: number;
   pausedRemainingMs?: number;
   currentPrompt?: RoundPromptPublic;
   usedWordsInRound: TurnWordEntry[];
   lastTurnEvent?: TurnEventNotice;
+  typingPreview?: TypingPreviewState;
   myAcceptedAnswers: MyRoundSubmission[];
+  myJokers: PlayerJoker[];
   lastRoundSummary?: RoundSummaryPayload;
   gameWinner?: PlayerInfo;
+  winReason?: MatchWinReason;
   serverTime: number;
   stateVersion?: number;
 }
@@ -342,11 +455,14 @@ export type ClientToServerMessage =
   | { type: 'restart_lobby' }
   | { type: 'kick_player'; targetPlayerId: string }
   | { type: 'submit_word'; word: string }
+  | { type: 'typing_preview'; text: string }
+  | { type: 'use_joker'; jokerId: string; targetPlayerId?: string }
   | { type: 'sync_state' }
   | { type: 'ping'; ts: number };
 
 export type ServerToClientMessage =
   | { type: 'room_state'; state: RoomStatePayload }
+  | { type: 'typing_preview'; preview: TypingPreviewState }
   | { type: 'word_feedback'; result: WordValidationResult }
   | { type: 'player_event'; message: string; kind: 'info' | 'success' | 'warning' | 'error' }
   | { type: 'error'; message: string }

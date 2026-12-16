@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookmarkPlus, Check, Heart, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, Check, Heart, Plus, SlidersHorizontal, Sparkles, Trash2, Trophy, X } from 'lucide-react';
 import {
   CATEGORY_LABELS,
   PLAYABLE_CATEGORIES,
@@ -22,6 +22,14 @@ interface LobbySettingsPanelProps {
 const TURN_SEC_OPTIONS = [5, 8, 10, 12, 15, 20];
 const LIVES_OPTIONS = [1, 2, 3, 4, 5];
 const ROUND_OPTIONS = [10, 15, 20, 30, 50];
+const TARGET_DEPTH_OPTIONS = [
+  { value: 5000, label: '5k' },
+  { value: 10000, label: '10k' },
+  { value: 20000, label: '20k' },
+  { value: 35000, label: '35k' },
+  { value: 50000, label: '50k' },
+  { value: 0, label: 'Aus' },
+];
 
 export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
   settings,
@@ -258,6 +266,87 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Jokers Toggle */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300">
+              <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+              <span>Joker</span>
+            </label>
+            <span className="text-[11px] text-slate-400">Zufällige Power-ups im Spiel</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#070B18] rounded-lg border border-slate-800">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ enableJokers: true })}
+              className={`py-1.5 rounded-md text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4] ${
+                (settings.enableJokers ?? true)
+                  ? 'bg-violet-500/20 text-violet-200 border border-violet-400/50'
+                  : 'text-slate-400 hover:text-slate-100 border border-transparent'
+              }`}
+            >
+              An
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ enableJokers: false })}
+              className={`py-1.5 rounded-md text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4] ${
+                !(settings.enableJokers ?? true)
+                  ? 'bg-slate-700/70 text-slate-100 border border-slate-600'
+                  : 'text-slate-400 hover:text-slate-100 border border-transparent'
+              }`}
+            >
+              Aus
+            </button>
+          </div>
+        </div>
+
+        {/* Target Depth Instant-Win Goal */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-xs gap-2">
+            <label className="inline-flex items-center gap-1.5 font-semibold text-slate-300">
+              <Trophy className="w-3.5 h-3.5 text-amber-300" />
+              <span>Ziel-Tiefe (Sofortsieg)</span>
+            </label>
+            <span className="font-mono tabular-nums font-bold text-amber-300">
+              {(settings.targetDepthMeters ?? 20000) > 0
+                ? `${(settings.targetDepthMeters ?? 20000).toLocaleString('de-DE')} m`
+                : 'Aus'}
+            </span>
+          </div>
+          <div className="grid grid-cols-6 gap-1">
+            {TARGET_DEPTH_OPTIONS.map((opt) => {
+              const active = (settings.targetDepthMeters ?? 20000) === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onUpdateSettings({ targetDepthMeters: opt.value })}
+                  className={`py-1.5 rounded-lg text-[11px] font-mono tabular-nums font-bold border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                    active
+                      ? 'bg-amber-400/20 text-amber-200 border-amber-400/60'
+                      : 'bg-[#070B18] text-slate-400 border-slate-800 hover:text-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+          {(settings.targetDepthMeters ?? 20000) > 0 && (
+            <input
+              type="range"
+              min={1000}
+              max={100000}
+              step={1000}
+              aria-label="Ziel-Tiefe in Metern"
+              value={settings.targetDepthMeters ?? 20000}
+              onChange={(e) => onUpdateSettings({ targetDepthMeters: Number(e.target.value) })}
+              className="w-full accent-amber-400 cursor-pointer mt-0.5"
+            />
+          )}
         </div>
       </div>
 

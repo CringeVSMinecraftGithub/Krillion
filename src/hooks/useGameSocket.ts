@@ -4,6 +4,7 @@ import type {
   RoomSettings,
   RoomStatePayload,
   ServerToClientMessage,
+  TypingPreviewState,
   WordValidationResult,
 } from '../shared/types.ts';
 import { apiUrl, getExternalServerUrl } from '../utils/api.ts';
@@ -88,11 +89,13 @@ export function useGameSocket() {
   const [connected, setConnected] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [roomState, setRoomState] = useState<RoomStatePayload | null>(null);
+  const [liveTypingPreview, setLiveTypingPreview] = useState<TypingPreviewState | null>(null);
   const [lastWordFeedback, setLastWordFeedback] = useState<WordValidationResult | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const liveTypingRef = useRef<TypingPreviewState | null>(null);
   const activeRoomCodeRef = useRef<string | null>(getSavedRoomCode());
   const roomStateRef = useRef<RoomStatePayload | null>(null);
   const playerNameRef = useRef<string>(playerName);
@@ -130,6 +133,11 @@ export function useGameSocket() {
     []
   );
 
+  const updateLiveTyping = useCallback((next: TypingPreviewState | null) => {
+    liveTypingRef.current = next;
+    setLiveTypingPreview(next);
+  }, []);
+
   const clearActiveRoomSession = useCallback(() => {
     sessionEpochRef.current += 1;
     activeRoomCodeRef.current = null;
@@ -142,7 +150,8 @@ export function useGameSocket() {
     consecutiveExpiredRef.current = 0;
     setRoomState(null);
     setLastWordFeedback(null);
-  }, []);
+    updateLiveTyping(null);
+  }, [updateLiveTyping]);
 
   const applyRoomStateUpdate = useCallback(
     (nextState: RoomStatePayload, forceAcceptVersion = false) => {
@@ -200,9 +209,34 @@ export function useGameSocket() {
         }
       }
 
+      if (nextState.phase !== 'PLAYING') {
+        if (liveTypingRef.current !== null) {
+          updateLiveTyping(null);
+        }
+      } else {
+        const inc =
+          nextState.typingPreview &&
+          nextState.typingPreview.turnNumber === nextState.turnNumber &&
+          nextState.typingPreview.playerId === nextState.activePlayerId
+            ? nextState.typingPreview
+            : null;
+        const cur = liveTypingRef.current;
+        if (
+          (prevTurn !== null && prevTurn !== nextState.turnNumber) ||
+          (cur &&
+            (cur.turnNumber !== nextState.turnNumber || cur.playerId !== nextState.activePlayerId))
+        ) {
+          updateLiveTyping(inc);
+        } else if (inc && (!cur || inc.updatedAt >= cur.updatedAt)) {
+          if (!cur || cur.text !== inc.text || cur.updatedAt !== inc.updatedAt) {
+            updateLiveTyping(inc);
+          }
+        }
+      }
+
       setRoomState(nextState);
     },
-    []
+    [updateLiveTyping]
   );
 
   const applyWordFeedback = useCallback((result: WordValidationResult) => {
@@ -378,6 +412,28 @@ export function useGameSocket() {
           applyRoomStateUpdate(msg.state);
           return;
         }
+        if (msg.type === 'typing_preview') {
+          const currentRoom = roomStateRef.current;
+          const preview = msg.preview;
+          if (
+            currentRoom &&
+            currentRoom.phase === 'PLAYING' &&
+            preview &&
+            preview.turnNumber === currentRoom.turnNumber &&
+            preview.playerId === currentRoom.activePlayerId
+          ) {
+            const cur = liveTypingRef.current;
+            if (
+              !cur ||
+              cur.turnNumber !== preview.turnNumber ||
+              cur.playerId !== preview.playerId ||
+              preview.updatedAt >= cur.updatedAt
+            ) {
+              updateLiveTyping(preview);
+            }
+          }
+          return;
+        }
         if (msg.type === 'word_feedback') {
           applyWordFeedback(msg.result);
           return;
@@ -460,6 +516,7 @@ export function useGameSocket() {
     playerToken,
     pushToast,
     switchToHttpMode,
+    updateLiveTyping,
   ]);
 
   // Detect backend capability on startup (/api/health)
@@ -583,9 +640,11 @@ export function useGameSocket() {
       const actionType = String(payload.type || '');
       const isJoinOrCreate = actionType === 'create_room' || actionType === 'join_room';
       const isLeave = actionType === 'leave_room';
+      const isSilent = actionType === 'typing_preview';
       const requestCode = String(payload.roomCode ?? activeRoomCodeRef.current ?? '')
         .trim()
         .toUpperCase();
+      if (isSilent && !requestCode) return;
       const epoch = sessionEpochRef.current;
 
       try {
@@ -599,7 +658,7 @@ export function useGameSocket() {
             roomCode: requestCode,
           }),
         });
-        if (isLeave) return;
+        if (isLeave || isSilent) return;
         if (sessionEpochRef.current !== epoch) return;
         if (!isJoinOrCreate && requestCode && activeRoomCodeRef.current !== requestCode) return;
 
@@ -662,7 +721,7 @@ export function useGameSocket() {
           }
         }
       } catch {
-        if (!isLeave && actionType !== 'sync_state') {
+        if (!isLeave && !isSilent && actionType !== 'sync_state') {
           pushToast('Server nicht erreichbar.', 'error');
         }
       }
@@ -672,6 +731,9 @@ export function useGameSocket() {
 
   const sendMessage = useCallback(
     (msg: ClientToServerMessage) => {
+      if (msg.type === 'typing_preview' && !activeRoomCodeRef.current) {
+        return false;
+      }
       if (transportRef.current === 'http') {
         void sendHttpAction(msg as unknown as Record<string, unknown>);
         return true;
@@ -754,6 +816,7 @@ export function useGameSocket() {
     connected,
     reconnecting,
     roomState,
+    liveTypingPreview,
     lastWordFeedback,
     setLastWordFeedback,
     toasts,
