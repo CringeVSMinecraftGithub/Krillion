@@ -112,7 +112,7 @@ export function mergeRoomSettings(
   patch: Partial<RoomSettings>
 ): RoomSettings {
   const minLen = Math.max(2, Math.min(12, Number(patch.minWordLength ?? base.minWordLength)));
-  const maxLen = Math.max(minLen + 2, Math.min(35, Number(patch.maxWordLength ?? base.maxWordLength)));
+  const maxLen = Math.max(minLen + 2, Math.min(60, Number(patch.maxWordLength ?? base.maxWordLength)));
   const turnSec = Math.max(4, Math.min(30, Number(patch.turnDurationSec ?? base.turnDurationSec)));
   const lives = Math.max(1, Math.min(5, Number(patch.startingLives ?? base.startingLives)));
 
@@ -123,7 +123,7 @@ export function mergeRoomSettings(
     startingLives: lives,
     turnsPerPrompt: Math.max(2, Math.min(20, Number(patch.turnsPerPrompt ?? base.turnsPerPrompt))),
     roundDurationSec: turnSec,
-    totalRounds: Math.max(1, Math.min(30, Number(patch.totalRounds ?? base.totalRounds))),
+    totalRounds: Math.max(1, Math.min(50, Number(patch.totalRounds ?? base.totalRounds))),
     difficulty: patch.difficulty ?? base.difficulty,
     enabledCategories:
       Array.isArray(patch.enabledCategories) && patch.enabledCategories.length > 0
@@ -944,7 +944,7 @@ export async function handleStoredRoomAction(params: {
       }
 
       case 'submit_word': {
-        const rawWord = String(params.action.word || '').trim();
+        const rawWord = String(params.action.word || '').replace(/\s+/g, ' ').trim();
         if (room.phase !== 'PLAYING') {
           error = 'Gerade läuft kein Zug.';
           break;
@@ -964,7 +964,11 @@ export async function handleStoredRoomAction(params: {
         if (!rawWord) break;
 
         const lower = rawWord.toLowerCase();
-        if (room.usedWordsInRound.some((w) => w.word.toLowerCase() === lower)) {
+        if (
+          room.usedWordsInRound.some(
+            (w) => w.word.replace(/\s+/g, ' ').trim().toLowerCase() === lower
+          )
+        ) {
           wordFeedback = {
             accepted: false,
             word: rawWord,
@@ -978,6 +982,8 @@ export async function handleStoredRoomAction(params: {
         }
 
         const submittedTurnNumber = room.turnNumber;
+        const submittedAt = Date.now();
+        const submittedTurnEndsAt = room.turnEndsAt;
         const pool = getPromptPool(room);
         const prompt = pool[(room.currentRound - 1) % pool.length];
         if (!prompt) break;
@@ -991,9 +997,11 @@ export async function handleStoredRoomAction(params: {
           cachedValidation = { key: cacheKey, result };
         }
 
-        // Check if turn expired during async validation
-        if (advanceTimersSync(room)) {
-          timerChanged = true;
+        // Only reject for timeout if the submission itself arrived after the turn expired
+        if (submittedTurnEndsAt !== undefined && submittedAt > submittedTurnEndsAt + 300) {
+          if (advanceTimersSync(room)) {
+            timerChanged = true;
+          }
           break;
         }
         if (
@@ -1014,11 +1022,18 @@ export async function handleStoredRoomAction(params: {
           player.wrongAttemptsThisRound += 1;
           wordFeedback = result;
           mutated = true;
+          if (advanceTimersSync(room)) {
+            timerChanged = true;
+          }
           break;
         }
 
-        const normalizedLower = result.normalizedWord.toLowerCase();
-        if (room.usedWordsInRound.some((w) => w.word.toLowerCase() === normalizedLower)) {
+        const normalizedLower = result.normalizedWord.replace(/\s+/g, ' ').trim().toLowerCase();
+        if (
+          room.usedWordsInRound.some(
+            (w) => w.word.replace(/\s+/g, ' ').trim().toLowerCase() === normalizedLower
+          )
+        ) {
           player.wrongAttemptsThisRound += 1;
           wordFeedback = {
             accepted: false,
@@ -1031,6 +1046,9 @@ export async function handleStoredRoomAction(params: {
           };
           pendingWordStat = null;
           mutated = true;
+          if (advanceTimersSync(room)) {
+            timerChanged = true;
+          }
           break;
         }
 

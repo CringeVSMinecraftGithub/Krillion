@@ -98,6 +98,8 @@ interface InternalRoom {
   countdownEndsAt?: number;
   turnEndsAt?: number;
   pausedRemainingMs?: number;
+  pendingValidationTurn?: number;
+  pendingValidationUntil?: number;
   turnTimer?: NodeJS.Timeout;
   countdownTimer?: NodeJS.Timeout;
   cleanupTimer?: NodeJS.Timeout;
@@ -201,6 +203,13 @@ export class RoomManager {
     }
 
     if (room.phase === 'PLAYING' && room.turnEndsAt && now >= room.turnEndsAt + 60) {
+      if (
+        room.pendingValidationTurn === room.turnNumber &&
+        room.pendingValidationUntil &&
+        now < room.pendingValidationUntil
+      ) {
+        return false;
+      }
       if (room.turnTimer) {
         clearTimeout(room.turnTimer);
         room.turnTimer = undefined;
@@ -1235,6 +1244,8 @@ export class RoomManager {
     const turnMs = room.settings.turnDurationSec * 1000;
     room.turnEndsAt = Date.now() + turnMs;
     room.pausedRemainingMs = undefined;
+    room.pendingValidationTurn = undefined;
+    room.pendingValidationUntil = undefined;
 
     for (const p of room.players.values()) {
       if (p.eliminated) {
@@ -1256,6 +1267,17 @@ export class RoomManager {
 
   private handleTurnTimeout(room: InternalRoom): void {
     if (room.phase !== 'PLAYING' || !room.activePlayerId) return;
+    if (
+      room.pendingValidationTurn === room.turnNumber &&
+      room.pendingValidationUntil &&
+      Date.now() < room.pendingValidationUntil
+    ) {
+      if (room.turnTimer) clearTimeout(room.turnTimer);
+      room.turnTimer = setTimeout(() => {
+        this.handleTurnTimeout(room);
+      }, Math.max(150, room.pendingValidationUntil - Date.now()));
+      return;
+    }
     if (room.turnTimer) {
       clearTimeout(room.turnTimer);
       room.turnTimer = undefined;
@@ -1428,7 +1450,7 @@ export class RoomManager {
     if (now - player.lastSubmitAt < 140) return undefined;
     player.lastSubmitAt = now;
 
-    const clean = rawWord.trim();
+    const clean = rawWord.replace(/\s+/g, ' ').trim();
     if (!clean) return undefined;
 
     // Prevent repeating any word already accepted in this prompt
@@ -1452,10 +1474,34 @@ export class RoomManager {
     const prompt = room.prompts[(room.currentRound - 1) % room.prompts.length];
     if (!prompt) return undefined;
 
-    let result: WordValidationResult;
+    const pendingUntil = Math.max(Date.now() + 5500, (room.pendingValidationUntil ?? 0) + 1);
+    room.pendingValidationTurn = submittedTurnNumber;
+    room.pendingValidationUntil = pendingUntil;
+
+    let result: WordValidationResult | null = null;
     try {
       result = await validateWordForPrompt(clean, prompt, room.settings);
+      await recordWordAttemptStatAsync(
+        player.id,
+        player.name,
+        result.accepted,
+        result.normalizedWord,
+        result.points,
+        result.rarityTier === 'krillion'
+      );
     } catch {
+      result = null;
+    } finally {
+      if (
+        room.pendingValidationTurn === submittedTurnNumber &&
+        room.pendingValidationUntil === pendingUntil
+      ) {
+        room.pendingValidationTurn = undefined;
+        room.pendingValidationUntil = undefined;
+      }
+    }
+
+    if (!result) {
       const fb: WordValidationResult = {
         accepted: false,
         word: clean,
@@ -1466,20 +1512,11 @@ export class RoomManager {
         reason: 'Prüfung fehlgeschlagen – versuch ein anderes Wort!',
       };
       if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result: fb });
+      this.advanceRoomClock(room);
       return fb;
     }
 
-    await recordWordAttemptStatAsync(
-      player.id,
-      player.name,
-      result.accepted,
-      result.normalizedWord,
-      result.points,
-      result.rarityTier === 'krillion'
-    );
-
-    // Re-check phase & turn in case timer expired or turn advanced during async check
-    this.advanceRoomClock(room);
+    // Re-check phase & turn in case game was paused, ended, or turn already advanced
     if (
       room.phase !== 'PLAYING' ||
       room.activePlayerId !== player.id ||
@@ -1489,13 +1526,14 @@ export class RoomManager {
     }
 
     if (!result.accepted) {
-      // Wrong answer: player stays active and can keep typing until time runs out!
+      // Wrong answer: player stays active while time remains; if time expired during check, finalize now
       player.wrongAttemptsThisRound += 1;
       if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result });
+      this.advanceRoomClock(room);
       return result;
     }
 
-    const normalizedLower = result.normalizedWord.toLowerCase();
+    const normalizedLower = result.normalizedWord.replace(/\s+/g, ' ').trim().toLowerCase();
     if (room.usedWordsLowerSet.has(normalizedLower)) {
       player.wrongAttemptsThisRound += 1;
       const dupFb: WordValidationResult = {
@@ -1508,6 +1546,7 @@ export class RoomManager {
         reason: `„${result.normalizedWord}“ wurde schon genannt – nimm ein anderes!`,
       };
       if (!viaHttp) this.send(player.ws, { type: 'word_feedback', result: dupFb });
+      this.advanceRoomClock(room);
       return dupFb;
     }
 
@@ -1792,7 +1831,7 @@ export class RoomManager {
     patch: Partial<RoomSettings>
   ): RoomSettings {
     const minLen = Math.max(2, Math.min(12, Number(patch.minWordLength ?? base.minWordLength)));
-    const maxLen = Math.max(minLen + 2, Math.min(35, Number(patch.maxWordLength ?? base.maxWordLength)));
+    const maxLen = Math.max(minLen + 2, Math.min(60, Number(patch.maxWordLength ?? base.maxWordLength)));
     const turnSec = Math.max(4, Math.min(30, Number(patch.turnDurationSec ?? base.turnDurationSec)));
     const lives = Math.max(1, Math.min(5, Number(patch.startingLives ?? base.startingLives)));
 
@@ -1803,7 +1842,7 @@ export class RoomManager {
       startingLives: lives,
       turnsPerPrompt: Math.max(2, Math.min(20, Number(patch.turnsPerPrompt ?? base.turnsPerPrompt))),
       roundDurationSec: turnSec,
-      totalRounds: Math.max(1, Math.min(30, Number(patch.totalRounds ?? base.totalRounds))),
+      totalRounds: Math.max(1, Math.min(50, Number(patch.totalRounds ?? base.totalRounds))),
       difficulty: patch.difficulty ?? base.difficulty,
       enabledCategories:
         Array.isArray(patch.enabledCategories) && patch.enabledCategories.length > 0

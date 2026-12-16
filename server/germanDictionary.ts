@@ -36,6 +36,8 @@ export interface DictionaryAnalysis {
   autoCorrectedFrom?: string;
   exactMatch: boolean;
   isCompound: boolean;
+  isMultiWord?: boolean;
+  plausiblePhrase?: boolean;
   compoundParts?: string[];
   isCustomWord: boolean;
   caseMismatchOnly: boolean;
@@ -44,6 +46,10 @@ export interface DictionaryAnalysis {
   suggestions: string[];
   estimatedBaseRarity: number;
   explanation: string;
+}
+
+export interface AnalyzeWordOptions {
+  allowMultiWord?: boolean;
 }
 
 const SUPPLEMENTAL_GERMAN_WORDS: string[] = [
@@ -62,15 +68,24 @@ const SUPPLEMENTAL_GERMAN_WORDS: string[] = [
   'Wien', 'Graz', 'Linz', 'Salzburg', 'Innsbruck', 'Klagenfurt', 'Bregenz', 'Zürich', 'Genf',
   'Basel', 'Lausanne', 'Bern', 'Luzern', 'Vaduz', 'Luxemburg', 'Tokio', 'Kyoto', 'Osaka',
   'Sapporo', 'Oslo', 'Kairo', 'Porto', 'Quito', 'Bilbao', 'Palermo', 'Toronto', 'Chicago',
-  'Monaco', 'Taranto', 'Aleppo', 'Maputo', 'Montevideo', 'Santiago', 'Sacramento', 'Orlando', 'Toledo', 'Neubrandenburg',
-  'Marrakesch', 'Reykjavik', 'Helsinki', 'Prag', 'Warschau', 'Budapest',
-  'Athen', 'Rom', 'Mailand', 'Venedig', 'Madrid', 'Barcelona', 'Lissabon', 'Paris', 'Brüssel',
-  'Amsterdam', 'London', 'Dublin', 'Kopenhagen', 'Stockholm', 'Sydney', 'Melbourne',
+  'Monaco', 'Taranto', 'Aleppo', 'Maputo', 'Montevideo', 'Santiago', 'Sacramento', 'Orlando',
+  'Toledo', 'Neubrandenburg', 'Acapulco', 'Reno', 'Marrakesch', 'Reykjavik', 'Helsinki', 'Prag',
+  'Warschau', 'Budapest', 'Athen', 'Rom', 'Mailand', 'Venedig', 'Madrid', 'Barcelona', 'Lissabon',
+  'Paris', 'Brüssel', 'Amsterdam', 'London', 'Dublin', 'Kopenhagen', 'Stockholm', 'Sydney',
+  'Melbourne', 'Bangkok', 'Singapur', 'Seoul', 'Peking', 'Shanghai', 'Dubai', 'Istanbul',
+  'Moskau', 'Kiew', 'Bukarest', 'Sofia', 'Belgrad', 'Zagreb', 'Ljubljana', 'Bratislava',
+  'Tallinn', 'Riga', 'Vilnius', 'Nairobi', 'Kapstadt', 'Lima', 'Bogotá', 'Caracas', 'Havanna',
+  'Ottawa', 'Canberra', 'Wellington', 'Rabat', 'Tunis', 'Algier', 'Dakar', 'Accra', 'Manila',
+  'Jakarta', 'Hanoi', 'Riad', 'Doha', 'Teheran', 'Bagdad', 'Jerusalem', 'Beirut', 'Amman',
   'Deutschland', 'Österreich', 'Schweiz', 'Frankreich', 'Italien', 'Spanien', 'Portugal',
   'Belgien', 'Niederlande', 'Dänemark', 'Norwegen', 'Schweden', 'Finnland', 'Island', 'Irland',
   'Polen', 'Tschechien', 'Ungarn', 'Griechenland', 'Kroatien', 'Japan', 'China', 'Indien',
   'Brasilien', 'Argentinien', 'Chile', 'Peru', 'Mexiko', 'Kanada', 'Australien', 'Neuseeland',
-  'Ägypten', 'Marokko', 'Kenia', 'Südafrika', 'Thailand', 'Vietnam', 'Indonesien',
+  'Ägypten', 'Marokko', 'Kenia', 'Südafrika', 'Thailand', 'Vietnam', 'Indonesien', 'Südkorea',
+  'Mallorca', 'Ibiza', 'Teneriffa', 'Kreta', 'Rhodos', 'Sylt', 'Rügen', 'Usedom', 'Fehmarn',
+  'Norderney', 'Borkum', 'Sizilien', 'Sardinien', 'Korsika', 'Zypern', 'Malta', 'Madeira',
+  'Lanzarote', 'Fuerteventura', 'Bali', 'Hawaii', 'Kuba', 'Jamaika', 'Madagaskar', 'Grönland',
+  'Malediven', 'Seychellen', 'Santorini', 'Mykonos', 'Korfu',
   // Tiere
   'Blobfisch', 'Quastenflosser', 'Nautilus', 'Axolotl', 'Schnabeltier', 'Bärtierchen',
   'Vampirtintenfisch', 'Riemenfisch', 'Tiefseeangler', 'Riesenkalamar', 'Mantarochen', 'Hammerhai',
@@ -83,12 +98,18 @@ const SUPPLEMENTAL_GERMAN_WORDS: string[] = [
   'Ameisenbär', 'Koboldmaki', 'Schuppentier', 'Nasenbär', 'Waschbär', 'Erdmännchen', 'Känguru',
   'Koala', 'Wombat', 'Kiwi', 'Kakadu', 'Kolibri', 'Albatros', 'Pinguin', 'Flamingo', 'Pelikan',
   'Tukan', 'Eisvogel', 'Chamäleon', 'Leguan', 'Gecko', 'Komodowaran', 'Krokodil', 'Schildkröte',
-  // Alltag, Essen, Technik, Instrumente
+  'Capybara', 'Quokka', 'Alpaka', 'Lama', 'Piranha', 'Anaconda', 'Kobra', 'Vogelspinne',
+  'Tarantel', 'Skorpion', 'Gottesanbeterin', 'Labrador', 'Dackel', 'Pudel', 'Beagle', 'Mops',
+  'Husky', 'Chihuahua', 'Boxer', 'Rottweiler', 'Dobermann', 'Dalmatiner', 'Bulldogge', 'Collie',
+  'Corgi', 'Shiba', 'Pomeranian', 'Spitz', 'Terrier', 'Malteser', 'Schäferhund',
+  // Alltag, Essen, Technik, Instrumente, Spiele
   'U-Boot', 'Segelboot', 'Ruderboot', 'Kajak', 'Kanu', 'Gondel', 'Katamaran', 'Tretboot',
   'Schlauchboot', 'Floß', 'Fähre', 'Eisbrecher', 'U-Bahn', 'Straßenbahn', 'S-Bahn', 'Seilbahn',
   'Schwebebahn', 'Magnetschwebebahn', 'Heißluftballon', 'Zeppelin', 'Segelflugzeug', 'Hubschrauber',
   'Raumschiff', 'Rakete', 'Einrad', 'Skateboard', 'Longboard', 'Inlineskates', 'Schlitten',
-  'Tretroller', 'E-Scooter', 'Rikscha', 'Schubkarre', 'Bollerwagen',
+  'Tretroller', 'E-Scooter', 'Rikscha', 'Schubkarre', 'Bollerwagen', 'T-Shirt', 'Flip-Flops',
+  'E-Bike', 'E-Reader', 'USB-Stick', 'WLan', 'WLAN', 'Powerbank', 'Ladekabel', 'Smartwatch',
+  'AirPods', 'Headset', 'Gamepad', 'Controller', 'Joystick', 'Touchscreen', 'Bluetooth',
   'Xylofon', 'Xylophon', 'Marimba', 'Vibraphon', 'Cembalo', 'Akkordeon', 'Dudelsack', 'Alphorn',
   'Theremin', 'Didgeridoo', 'Balalaika', 'Sitar', 'Ukulele', 'Mandoline', 'Banjo', 'Kontrabass',
   'Cello', 'Bratsche', 'Violine', 'Geige', 'Harfe', 'Pauke', 'Triangel', 'Glockenspiel',
@@ -98,13 +119,29 @@ const SUPPLEMENTAL_GERMAN_WORDS: string[] = [
   'Kimchi', 'Sushi', 'Ramen', 'Matcha', 'Avocado', 'Artischocke', 'Aubergine', 'Zucchini',
   'Kohlrabi', 'Pastinake', 'Schwarzwurzel', 'Topinambur', 'Physalis', 'Kumquat', 'Granatapfel',
   'Sternfrucht', 'Drachenfrucht', 'Litschi', 'Maracuja', 'Kurkuma', 'Safran', 'Koriander',
+  'Burrito', 'Taco', 'Nachos', 'Lasagne', 'Carbonara', 'Bolognese', 'Risotto', 'Kebab', 'Döner',
+  'Lahmacun', 'Gyros', 'Currywurst', 'Bratwurst', 'Schnitzel', 'Gulasch', 'Roulade', 'Spätzle',
+  'Maultaschen', 'Schupfnudeln', 'Kaiserschmarrn', 'Stracciatella', 'Pistazie', 'Tiramisu',
   'Kühlschrank', 'Gefrierfach', 'Butterbrot', 'Marmelade', 'Frischkäse', 'Joghurt', 'Müsli',
   'Cornflakes', 'Haferflocken', 'Spiegelei', 'Rührei', 'Pfannkuchen', 'Brötchen', 'Brezel',
   'Schraubendreher', 'Bohrmaschine', 'Wasserwaage', 'Zollstock', 'Staubsauger', 'Kaffeemaschine',
   'Spülmaschine', 'Waschmaschine', 'Toaster', 'Mikrowelle', 'Zahnbürste', 'Zahnpasta',
   'Shampoo', 'Duschgel', 'Handtuch', 'Föhn', 'Rasierer', 'Klobürste', 'Toilettenpapier',
+  'Deo', 'Deodorant', 'Parfüm', 'Labello', 'Sonnencreme', 'Aftersun', 'Badeschlappen',
+  'Badelatschen', 'Kulturbeutel', 'Reisepass', 'Impfpass', 'Nackenkissen', 'Ohropax',
+  'Hoodie', 'Sneaker', 'Leggings', 'Cardigan', 'Sweatshirt', 'Poloshirt', 'Jogginghose',
   'Schifffahrt', 'Sauerstoffflasche', 'Balletttänzer', 'Brennnessel', 'Süßigkeit', 'Gummibärchen',
   'Schokolade', 'Chips', 'Popcorn', 'Lakritz', 'Kaugummi', 'Bonbon', 'Lutscher', 'Eiscreme',
+  'Monopoly', 'Scrabble', 'Rummikub', 'Carcassonne', 'Catan', 'Cluedo', 'Codenames', 'Kniffel',
+  'Yahtzee', 'Backgammon', 'Rommé', 'Canasta', 'Doppelkopf', 'Schafkopf', 'Blackjack', 'Pokern',
+  'Uno', 'Skat', 'Mikado', 'Halma', 'Jenga', 'Twister', 'Bingo', 'Domino', 'Memory', 'Skyjo',
+  'Ligretto', 'Dobble', 'Wizard', 'Bohnanza', 'Skip-Bo', 'Mau-Mau', 'Qwixx', 'Ubongo', 'Azul',
+  'Hitster', 'Dixit', 'Munchkin', 'Pandemie', 'Risiko', 'Tabu', 'Activity', 'Labyrinth',
+  'Minecraft', 'Fortnite', 'Roblox', 'Tetris', 'Pokémon', 'Nintendo', 'PlayStation', 'Xbox',
+  'WhatsApp', 'Instagram', 'TikTok', 'YouTube', 'Spotify', 'Netflix', 'Discord', 'Snapchat',
+  'Google', 'Amazon', 'Wikipedia', 'PayPal', 'Telegram', 'Reddit', 'Twitch', 'Pinterest',
+  'Mercedes-Benz', 'Volkswagen', 'Porsche', 'Ferrari', 'Lamborghini', 'Toyota', 'Hyundai',
+  'Edeka', 'Rewe', 'Aldi', 'Lidl', 'Kaufland', 'Netto', 'Rossmann', 'IKEA', 'MediaMarkt',
 ];
 
 const COMMON_WORDS_SET = new Set<string>([
@@ -124,31 +161,236 @@ const COMMON_WORDS_SET = new Set<string>([
   'stern', 'regen', 'schnee', 'wind', 'wolke', 'hammer', 'zange', 'säge', 'bohrer', 'schere',
   'stift', 'buch', 'heft', 'papier', 'handy', 'computer', 'fernseher', 'uhr', 'brille', 'schuh',
   'hose', 'hemd', 'jacke', 'kleid', 'mütze', 'socke', 'arzt', 'lehrer', 'koch', 'bäcker', 'maler',
+  'koffer', 'rucksack', 'tasche', 't-shirt', 'pullover', 'schuhe', 'socken', 'handtuch', 'seife',
+  'schach', 'monopoly', 'uno', 'poker', 'spiel', 'film', 'musik', 'sport', 'sommer', 'winter',
 ]);
+
+const TITLE_GLUE_WORDS = new Set<string>([
+  'der', 'die', 'das', 'des', 'dem', 'den',
+  'ein', 'eine', 'einer', 'eines', 'einem', 'einen',
+  'und', 'oder', 'von', 'vom', 'zu', 'zum', 'zur',
+  'am', 'im', 'in', 'an', 'auf', 'aus', 'bei', 'für', 'mit', 'nach',
+  'über', 'unter', 'vor', 'hinter', 'ohne', 'um', 'gegen', 'durch', 'als', 'bis', 'wie',
+  'dich', 'sich', 'mich', 'uns', 'euch', 'nicht', 'kein', 'keine', 'ist', 'sind', 'war', 'hat', 'hab', 'noch', 'nie', 'mal',
+  'so', 'zu', 'es', 'er', 'sie', 'wir', 'ihr', 'ich', 'du', 'man', 'da', 'ins', 'ans', 'aufs', 'beim',
+  'the', 'of', 'and', 'on', 'at', 'to', 'for', 'a', 'with', 'or', 'vs', 'by', 'from', 'as', 'is', 'my', 'your', 'in',
+  'de', 'du', 'la', 'le', 'les', 'del', 'el', 'los', 'las', 'san', 'santa', 'sankt', 'st', 'st.', 'bad', 'neu', 'alt',
+  'van', 'di', 'con', 'y', 'et', 'e', 'o', 'al', 'n', "'n'",
+]);
+
+const LEADING_ARTICLES_RE = /^(der|die|das|ein|eine|the|a|an)\s+/i;
 
 const FUGENLAUTE = ['', 's', 'es', 'n', 'en', 'e', 'er', 'ens'];
 
+export function normalizeWhitespace(s: string): string {
+  return s.trim().replace(/\s+/g, ' ');
+}
+
+export function foldDiacritics(s: string): string {
+  return s
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function looseMatchKey(s: string): string {
+  return foldDiacritics(s.toLowerCase())
+    .replace(/[-_–—/]+/g, ' ')
+    .replace(/['’`´.,!?:"„“()]/g, '')
+    .replace(/\s*&\s*/g, ' & ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function stripLeadingArticle(s: string): string {
+  const stripped = s.replace(LEADING_ARTICLES_RE, '').trim();
+  return stripped.length >= 2 && stripped !== s ? stripped : s;
+}
+
+function unfoldGermanUmlauts(s: string): string {
+  return s
+    .replace(/äu/g, 'au')
+    .replace(/ä/g, 'a')
+    .replace(/ö/g, 'o')
+    .replace(/ü/g, 'u');
+}
+
 /**
- * Computes Damerau-Levenshtein distance (includes adjacent character transpositions as distance 1)
+ * Generates plausible German singular/base morphological variants for a lowercase term.
+ * Works on both single words and the final noun of a multi-word phrase.
  */
-function damerauLevenshtein(a: string, b: string): number {
+export function generateMorphVariants(rawLower: string): string[] {
+  const lower = normalizeWhitespace(rawLower.toLowerCase());
+  const out = new Set<string>();
+  if (!lower || lower.length < 3) return [];
+
+  const addSingle = (w: string) => {
+    if (w.length >= 2 && w !== lower) out.add(w);
+    const uf = unfoldGermanUmlauts(w);
+    if (uf.length >= 2 && uf !== lower && uf !== w) out.add(uf);
+    if (w.includes('ß')) {
+      const ss = w.replace(/ß/g, 'ss');
+      if (ss !== lower) out.add(ss);
+    }
+    if (w.includes('ss')) {
+      const sz = w.replace(/ss/g, 'ß');
+      if (sz !== lower) out.add(sz);
+    }
+  };
+
+  const parts = lower.split(' ');
+  const prefix = parts.length > 1 ? parts.slice(0, -1).join(' ') + ' ' : '';
+  const tail = parts[parts.length - 1];
+  const push = (stem: string) => addSingle(prefix + stem);
+
+  // Feminine profession/person suffixes
+  if (tail.endsWith('innen') && tail.length >= 7) {
+    push(tail.slice(0, -5));
+    push(tail.slice(0, -5) + 'e');
+  }
+  if (tail.endsWith('in') && tail.length >= 5) {
+    push(tail.slice(0, -2));
+    push(tail.slice(0, -2) + 'e');
+  }
+  // Common plural endings
+  if (tail.endsWith('nen') && tail.length >= 6) {
+    push(tail.slice(0, -3));
+  }
+  if (tail.endsWith('en') && tail.length >= 4) {
+    push(tail.slice(0, -2));
+    push(tail.slice(0, -1)); // Hosen -> Hose
+  }
+  if (tail.endsWith('er') && tail.length >= 4) {
+    push(tail.slice(0, -2)); // Bücher -> Buch, Kleider -> Kleid, Eier -> Ei
+  }
+  if (tail.endsWith('ern') && tail.length >= 5) {
+    push(tail.slice(0, -3));
+    push(tail.slice(0, -1));
+  }
+  if (tail.endsWith('n') && tail.length >= 4) {
+    push(tail.slice(0, -1)); // Socken -> Socke, Kartoffeln -> Kartoffel
+  }
+  if (tail.endsWith('e') && tail.length >= 4) {
+    push(tail.slice(0, -1)); // Schuhe -> Schuh, Füße -> Fuß, Bäume -> Baum
+  }
+  if (tail.endsWith('es') && tail.length >= 5) {
+    push(tail.slice(0, -2));
+  }
+  if (tail.endsWith('s') && tail.length >= 3) {
+    push(tail.slice(0, -1)); // Autos -> Auto, T-Shirts -> T-Shirt
+    if (tail.endsWith('ies') && tail.length >= 5) {
+      push(tail.slice(0, -3) + 'y');
+    }
+  }
+  // Reverse: singular -> plural (e.g. player types "Socke" when list only has "socken")
+  if (tail.length >= 3) {
+    push(tail + 'n');
+    push(tail + 'en');
+    push(tail + 'e');
+    push(tail + 's');
+    push(tail + 'er');
+  }
+  // Umlaut-only plurals (Äpfel -> Apfel, Mäntel -> Mantel, Vögel -> Vogel)
+  const unfolded = unfoldGermanUmlauts(tail);
+  if (unfolded !== tail) {
+    push(unfolded);
+  }
+  // ß <-> ss
+  if (tail.includes('ß')) push(tail.replace(/ß/g, 'ss'));
+  if (tail.includes('ss')) push(tail.replace(/ss/g, 'ß'));
+
+  return Array.from(out);
+}
+
+/**
+ * Formats a German phrase or title cleanly for display while respecting
+ * glue words, hyphens, and intentional mixed casing (e.g. iPhone, 3D-Drucker).
+ */
+export function formatDisplayPhrase(phrase: string): string {
+  const clean = normalizeWhitespace(phrase);
+  if (!clean) return clean;
+  const words = clean.split(' ');
+  return words
+    .map((word, idx) => {
+      if (!word || word === '&') return word;
+      const lower = word.toLowerCase();
+      if (idx > 0 && TITLE_GLUE_WORDS.has(lower)) return lower;
+      // Preserve intentional internal capitals (iPhone, eBay, McDonald's, YouTube, PlayStation, FC)
+      if (/[A-ZÄÖÜ]/.test(word.slice(1))) return word;
+      // Preserve hyphenated compounds cleanly
+      if (word.includes('-')) {
+        return word
+          .split('-')
+          .map((seg, sIdx) => {
+            if (!seg) return seg;
+            if (/[A-ZÄÖÜ]/.test(seg.slice(1))) return seg;
+            if (sIdx > 0 && TITLE_GLUE_WORDS.has(seg.toLowerCase())) return seg.toLowerCase();
+            return seg.charAt(0).toUpperCase() + seg.slice(1);
+          })
+          .join('-');
+      }
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
+/**
+ * Computes Damerau-Levenshtein distance (adjacent transpositions count as 1).
+ */
+export function damerauLevenshtein(a: string, b: string): number {
   const alen = a.length;
   const blen = b.length;
+  if (a === b) return 0;
   if (Math.abs(alen - blen) > 2) return 99;
   const dp: number[][] = Array.from({ length: alen + 1 }, () => Array(blen + 1).fill(0));
   for (let i = 0; i <= alen; i++) dp[i][0] = i;
   for (let j = 0; j <= blen; j++) dp[0][j] = j;
 
   for (let i = 1; i <= alen; i++) {
+    let rowMin = 99;
     for (let j = 1; j <= blen; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
       if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
         dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
       }
+      if (dp[i][j] < rowMin) rowMin = dp[i][j];
     }
+    if (rowMin > 2) return 99;
   }
   return dp[alen][blen];
+}
+
+const KEYBOARD_SMASH_RE = /(qwert|wertz|asdfg|sdfgh|dfghj|yxcvb|zxcvb|xcvbn|qaywsx|wsxedc|blubquatsch)/i;
+
+/**
+ * Checks whether an input that isn't in the German dictionary still looks like a
+ * plausible proper noun, brand, foreign title, or multi-word game/movie name
+ * (so semantic AI validation can judge it accurately instead of rejecting it outright).
+ */
+export function looksLikePlausiblePhrase(raw: string): boolean {
+  const s = normalizeWhitespace(raw);
+  if (s.length < 2 || s.length > 60) return false;
+  const tokens = s.split(' ');
+  if (tokens.length > 6) return false;
+  // Must have at least 2 letters/digits total
+  const alnum = s.replace(/[^A-Za-z0-9ÄÖÜäöüßéèêàâôûíóúçñšžãõÉÈÊÀÂÔÛÍÓÚ]/g, '');
+  if (alnum.length < 2) return false;
+  // Reject 4+ identical characters in a row
+  if (/(.)\1{3,}/i.test(s)) return false;
+  // Reject obvious keyboard mash
+  if (KEYBOARD_SMASH_RE.test(s)) return false;
+  // Reject long single gibberish token with 6+ straight consonants (excluding sch/tsch/chs)
+  for (const tok of tokens) {
+    const letters = foldDiacritics(tok.toLowerCase()).replace(/[^a-z]/g, '');
+    if (letters.length >= 6) {
+      const simplified = letters.replace(/tsch|sch|chs|chr|str|spr|pfl|ck|ch|ph|th|tz|ng|nk/g, 'k');
+      if (/[bcdfghjklmnpqrstvwxz]{6,}/.test(simplified)) return false;
+    }
+    // Single 5+ letter token with zero vowels (including y)
+    if (letters.length >= 5 && !/[aeiouy]/.test(letters)) return false;
+  }
+  return true;
 }
 
 class GermanDictionaryEngine {
@@ -197,10 +439,14 @@ class GermanDictionaryEngine {
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
-  private isValidGermanChars(word: string): boolean {
-    return /^[A-Za-zÄÖÜäöüßéèêàâôûíóúÉÈÊÀÂÔÛÍÓÚ]+(?:-[A-Za-zÄÖÜäöüßéèêàâôûíóúÉÈÊÀÂÔÛÍÓÚ]+)*$/.test(
+  private isValidSingleChars(word: string): boolean {
+    return /^[A-Za-zÄÖÜäöüßéèêàâôûíóúçñšžãõÉÈÊÀÂÔÛÍÓÚ]+(?:-[A-Za-zÄÖÜäöüßéèêàâôûíóúçñšžãõÉÈÊÀÂÔÛÍÓÚ]+)*$/.test(
       word
     );
+  }
+
+  private isValidPhraseChars(input: string): boolean {
+    return /^[A-Za-z0-9ÄÖÜäöüßéèêàâôûíóúçñšžãõÉÈÊÀÂÔÛÍÓÚ&'’`´.,!?:+/–\- ]+$/.test(input);
   }
 
   public decomposeCompound(word: string, depth = 0): string[] | null {
@@ -273,15 +519,123 @@ class GermanDictionaryEngine {
     return null;
   }
 
+  private formatPreferredDisplay(pw: string): string {
+    const trimmed = normalizeWhitespace(pw);
+    const supp = this.supplementalLowerMap.get(trimmed.toLowerCase());
+    if (supp) return supp;
+    // Preserve intentional mixed casing if present in preferWords
+    if (/[A-ZÄÖÜ]/.test(trimmed)) return trimmed;
+    return formatDisplayPhrase(trimmed);
+  }
+
   /**
-   * Checks if an input word is an *obvious* typo of a real German word.
-   * Only returns a match when unambiguous (casing, ß/ss, ae/oe/ue umlaut expansion, or unique distance-1 typo on >= 5-char words).
+   * Matches input against curated preferWords (exact, diacritic-folded, loose hyphen/space,
+   * leading article stripped, or unambiguous typo distance 1/2).
+   */
+  private matchPreferWords(
+    trimmed: string,
+    preferWords?: string[]
+  ): { display: string; exact: boolean; reason: string } | null {
+    if (!preferWords || preferWords.length === 0) return null;
+
+    const lower = trimmed.toLowerCase();
+    const loose = looseMatchKey(trimmed);
+    const strippedLoose = looseMatchKey(stripLeadingArticle(trimmed));
+
+    // 1. Exact lowercase match
+    for (const pw of preferWords) {
+      if (pw.trim().toLowerCase() === lower) {
+        return {
+          display: this.formatPreferredDisplay(pw),
+          exact: true,
+          reason: 'Gültiger Begriff bestätigt.',
+        };
+      }
+    }
+
+    // 2. Diacritic / hyphen / space / apostrophe / article-folded match
+    for (const pw of preferWords) {
+      const pwLoose = looseMatchKey(pw);
+      if (pwLoose === loose || (strippedLoose !== loose && pwLoose === strippedLoose)) {
+        return {
+          display: this.formatPreferredDisplay(pw),
+          exact: true,
+          reason: 'Gültiger Begriff bestätigt.',
+        };
+      }
+      const pwStripped = looseMatchKey(stripLeadingArticle(pw));
+      if (pwStripped === loose && loose.length >= 4) {
+        return {
+          display: this.formatPreferredDisplay(pw),
+          exact: true,
+          reason: 'Gültiger Begriff bestätigt.',
+        };
+      }
+    }
+
+    // 3. Singular/plural variant exact match on loose key
+    const variants = generateMorphVariants(lower).map((v) => looseMatchKey(v));
+    if (variants.length > 0) {
+      const variantSet = new Set(variants);
+      for (const pw of preferWords) {
+        if (variantSet.has(looseMatchKey(pw))) {
+          // Keep user's natural plural/feminine form if it's a real word, otherwise show preferred
+          const cap = formatDisplayPhrase(trimmed);
+          const singleOk = !trimmed.includes(' ') && this.isSingleTokenValid(cap);
+          return {
+            display: singleOk ? cap : this.formatPreferredDisplay(pw),
+            exact: true,
+            reason: 'Gültiger Begriff bestätigt.',
+          };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private findPreferTypoMatch(
+    trimmed: string,
+    preferWords?: string[]
+  ): { corrected: string; reason: string } | null {
+    if (!preferWords || preferWords.length === 0) return null;
+    const loose = looseMatchKey(trimmed);
+    if (loose.length < 5) return null;
+
+    const allowDist2 = loose.length >= 10;
+    const dist1 = new Map<string, string>();
+    const dist2 = new Map<string, string>();
+
+    for (const pw of preferWords) {
+      const pwLoose = looseMatchKey(pw);
+      if (!pwLoose || Math.abs(pwLoose.length - loose.length) > (allowDist2 ? 2 : 1)) continue;
+      const d = damerauLevenshtein(loose, pwLoose);
+      if (d === 1) {
+        dist1.set(pwLoose, this.formatPreferredDisplay(pw));
+      } else if (allowDist2 && d === 2 && dist1.size === 0) {
+        dist2.set(pwLoose, this.formatPreferredDisplay(pw));
+      }
+    }
+
+    if (dist1.size === 1) {
+      const only = Array.from(dist1.values())[0];
+      return { corrected: only, reason: 'Tippfehler automatisch korrigiert' };
+    }
+    if (dist1.size === 0 && dist2.size === 1) {
+      const only = Array.from(dist2.values())[0];
+      return { corrected: only, reason: 'Tippfehler automatisch korrigiert' };
+    }
+    return null;
+  }
+
+  /**
+   * Checks if a single input word is an *obvious* typo of a real German word.
    */
   private findObviousCorrection(
     trimmed: string,
     preferWords?: string[]
   ): { corrected: string; isCompound: boolean; compoundParts?: string[]; reason: string } | null {
-    // A) Capitalization-only difference (e.g. "qualle" -> "Qualle", "tiefseefisch" -> "Tiefseefisch")
+    // A) Capitalization-only difference
     const capForm = this.capitalizeFirst(trimmed.toLowerCase());
     if (trimmed !== capForm) {
       const supp = this.supplementalLowerMap.get(trimmed.toLowerCase());
@@ -314,6 +668,10 @@ class GermanDictionaryEngine {
       if (this.isSingleTokenValid(v)) {
         return { corrected: v, isCompound: false, reason: 'ß/ss-Schreibung korrigiert' };
       }
+      const comp = this.decomposeCompound(v);
+      if (comp) {
+        return { corrected: v, isCompound: true, compoundParts: comp, reason: 'ß/ss-Schreibung korrigiert' };
+      }
     }
 
     // C) Umlaut digraphs (ae -> ä, oe -> ö, ue -> ü)
@@ -339,23 +697,14 @@ class GermanDictionaryEngine {
       }
     }
 
-    // D) Obvious single-character typo (Damerau-Levenshtein === 1) for words >= 5 letters
-    if (trimmed.length >= 5) {
-      // First check if there is an exact distance-1 match in prompt-preferred words
-      if (preferWords && preferWords.length > 0) {
-        const prefMatches = new Set<string>();
-        for (const pw of preferWords) {
-          if (damerauLevenshtein(lowerForm, pw.toLowerCase()) === 1) {
-            prefMatches.add(this.supplementalLowerMap.get(pw.toLowerCase()) ?? this.capitalizeFirst(pw));
-          }
-        }
-        if (prefMatches.size === 1) {
-          const only = Array.from(prefMatches)[0];
-          return { corrected: only, isCompound: false, reason: 'Tippfehler automatisch korrigiert' };
-        }
-      }
+    // D) Obvious typo in prompt-preferred words (distance 1, or 2 for >= 10 chars)
+    const prefTypo = this.findPreferTypoMatch(trimmed, preferWords);
+    if (prefTypo) {
+      return { corrected: prefTypo.corrected, isCompound: false, reason: prefTypo.reason };
+    }
 
-      // Check Hunspell suggestions at Damerau-Levenshtein distance === 1
+    // E) Obvious single-character typo (Damerau-Levenshtein === 1) for words >= 5 letters
+    if (trimmed.length >= 5) {
       const spell = this.ensureInitialized();
       const rawSuggestions = spell.suggest(capForm).concat(spell.suggest(lowerForm));
       const dist1Candidates = new Set<string>();
@@ -367,14 +716,12 @@ class GermanDictionaryEngine {
         }
       }
 
-      // Also check supplemental dictionary for distance-1 matches (e.g. "Qustenfosser" -> "Quastenflosser")
       for (const sw of this.supplementalSet) {
         if (damerauLevenshtein(lowerForm, sw.toLowerCase()) === 1) {
           dist1Candidates.add(sw);
         }
       }
 
-      // Only auto-correct if there is a SINGLE unambiguous match!
       if (dist1Candidates.size === 1) {
         const only = Array.from(dist1Candidates)[0];
         return { corrected: only, isCompound: false, reason: 'Tippfehler automatisch korrigiert' };
@@ -384,13 +731,50 @@ class GermanDictionaryEngine {
     return null;
   }
 
+  private validatePhraseToken(token: string, index: number): string | null {
+    const cleaned = token.replace(/^[„“"'(]+|[.,!?:;„“"')]+$/g, '');
+    if (!cleaned) return null;
+    if (cleaned === '&' || cleaned === '+' || cleaned === '–' || cleaned === '-') return cleaned;
+    if (/^\d{1,4}$/.test(cleaned) || /^\d+[A-Za-z]$/.test(cleaned)) return cleaned;
+
+    const lower = cleaned.toLowerCase();
+    if (TITLE_GLUE_WORDS.has(lower)) {
+      return index === 0 ? this.capitalizeFirst(lower) : lower;
+    }
+
+    if (this.supplementalSet.has(cleaned)) return cleaned;
+    const supp = this.supplementalLowerMap.get(lower);
+    if (supp) return supp;
+
+    if (this.isSingleTokenValid(cleaned)) return cleaned;
+    const cap = this.capitalizeFirst(lower);
+    if (this.isSingleTokenValid(cap)) return cap;
+    if (this.isSingleTokenValid(lower)) return index === 0 ? cap : lower;
+
+    if (cleaned.includes('-')) {
+      const segs = cleaned.split('-').filter(Boolean);
+      if (segs.length >= 2 && segs.length <= 3) {
+        const okSegs = segs.map((seg, si) => this.validatePhraseToken(seg, si === 0 ? index : 1));
+        if (okSegs.every(Boolean)) return okSegs.join('-');
+      }
+    }
+
+    const comp = this.decomposeCompound(cap);
+    if (comp) return cap;
+
+    return null;
+  }
+
   public analyzeWord(
     rawInput: string,
     customWords: string[] = [],
-    preferWords?: string[]
+    preferWords?: string[],
+    options?: AnalyzeWordOptions
   ): DictionaryAnalysis {
     const spell = this.ensureInitialized();
-    const trimmed = rawInput.trim();
+    const allowMultiWord = options?.allowMultiWord !== false;
+    const trimmed = normalizeWhitespace(rawInput);
+
     if (!trimmed) {
       return {
         isValidWord: false,
@@ -406,14 +790,15 @@ class GermanDictionaryEngine {
     }
 
     const customMatch = customWords.find(
-      (cw) => cw.trim().toLowerCase() === trimmed.toLowerCase()
+      (cw) => normalizeWhitespace(cw).toLowerCase() === trimmed.toLowerCase()
     );
     if (customMatch) {
       return {
         isValidWord: true,
-        normalizedWord: customMatch.trim(),
+        normalizedWord: normalizeWhitespace(customMatch),
         exactMatch: true,
         isCompound: false,
+        isMultiWord: customMatch.includes(' '),
         isCustomWord: true,
         caseMismatchOnly: false,
         suggestions: [],
@@ -422,81 +807,200 @@ class GermanDictionaryEngine {
       };
     }
 
-    // Exact curated prompt-list match (supports multi-word, accented & alphanumeric entries like "San Marino", "Crème fraîche", "3D-Drucker")
-    if (preferWords && preferWords.length > 0) {
-      const collapsedLower = trimmed.replace(/\s+/g, ' ').toLowerCase();
-      const prefExact = preferWords.find((pw) => pw.trim().toLowerCase() === collapsedLower);
-      if (prefExact) {
-        const display =
-          this.supplementalLowerMap.get(collapsedLower) ??
-          prefExact
-            .trim()
-            .split(' ')
-            .map((part, idx) => (idx === 0 ? this.capitalizeFirst(part) : part))
-            .join(' ');
-        return {
-          isValidWord: true,
-          normalizedWord: display,
-          exactMatch: true,
-          isCompound: display.includes('-') || display.includes(' '),
-          isCustomWord: false,
-          caseMismatchOnly: false,
-          suggestions: [],
-          estimatedBaseRarity: this.estimateBaseRarity(display, false, 1),
-          explanation: 'Gültiger Begriff bestätigt.',
-        };
-      }
-    }
-
-    if (!this.isValidGermanChars(trimmed)) {
+    const hasSpace = trimmed.includes(' ');
+    if (hasSpace && !allowMultiWord) {
       return {
         isValidWord: false,
         normalizedWord: trimmed,
         exactMatch: false,
         isCompound: false,
+        isMultiWord: true,
+        plausiblePhrase: false,
         isCustomWord: false,
         caseMismatchOnly: false,
         suggestions: [],
         estimatedBaseRarity: 0,
-        explanation: 'Nur deutsche Buchstaben erlaubt.',
+        explanation: 'Hier wird ein einzelnes Wort ohne Leerzeichen gesucht.',
       };
     }
 
-    // Hyphenated words
-    if (trimmed.includes('-')) {
-      if (this.isSingleTokenValid(trimmed)) {
+    // Exact / diacritic / hyphen / article / plural match against curated prompt list
+    const prefMatch = this.matchPreferWords(trimmed, preferWords);
+    if (prefMatch) {
+      return {
+        isValidWord: true,
+        normalizedWord: prefMatch.display,
+        exactMatch: prefMatch.exact,
+        isCompound: prefMatch.display.includes('-') || prefMatch.display.includes(' '),
+        isMultiWord: prefMatch.display.includes(' '),
+        plausiblePhrase: true,
+        isCustomWord: false,
+        caseMismatchOnly: false,
+        suggestions: [],
+        estimatedBaseRarity: this.estimateBaseRarity(prefMatch.display, false, 1),
+        explanation: prefMatch.reason,
+      };
+    }
+
+    // Character validation
+    const charsOk = allowMultiWord
+      ? this.isValidPhraseChars(trimmed)
+      : this.isValidSingleChars(trimmed);
+
+    if (!charsOk) {
+      return {
+        isValidWord: false,
+        normalizedWord: trimmed,
+        exactMatch: false,
+        isCompound: false,
+        isMultiWord: hasSpace,
+        plausiblePhrase: false,
+        isCustomWord: false,
+        caseMismatchOnly: false,
+        suggestions: [],
+        estimatedBaseRarity: 0,
+        explanation: allowMultiWord
+          ? 'Bitte nur normale Buchstaben, Zahlen und Leerzeichen nutzen.'
+          : 'Nur deutsche Buchstaben erlaubt.',
+      };
+    }
+
+    // Multi-word phrase handling (e.g. "Spiel des Lebens", "Die Siedler von Catan", "San Francisco")
+    if (hasSpace) {
+      const tokens = trimmed.split(' ');
+      if (tokens.length > 6) {
         return {
-          isValidWord: true,
+          isValidWord: false,
           normalizedWord: trimmed,
-          exactMatch: true,
-          isCompound: true,
-          compoundParts: trimmed.split('-'),
+          exactMatch: false,
+          isCompound: false,
+          isMultiWord: true,
+          plausiblePhrase: false,
           isCustomWord: false,
           caseMismatchOnly: false,
           suggestions: [],
-          estimatedBaseRarity: this.estimateBaseRarity(trimmed, true, 2),
+          estimatedBaseRarity: 0,
+          explanation: 'Maximal 6 Wörter erlaubt.',
+        };
+      }
+
+      // Try joining with hyphen if 2 words (e.g. "t shirt" -> "T-Shirt", "mau mau" -> "Mau-Mau")
+      if (tokens.length === 2) {
+        const hyphenated = `${this.capitalizeFirst(tokens[0])}-${this.capitalizeFirst(tokens[1])}`;
+        if (this.isSingleTokenValid(hyphenated)) {
+          return {
+            isValidWord: true,
+            normalizedWord: hyphenated,
+            exactMatch: true,
+            isCompound: true,
+            isMultiWord: false,
+            plausiblePhrase: true,
+            compoundParts: tokens,
+            isCustomWord: false,
+            caseMismatchOnly: false,
+            suggestions: [],
+            estimatedBaseRarity: this.estimateBaseRarity(hyphenated, true, 2),
+            explanation: 'Gültig.',
+          };
+        }
+      }
+
+      // Check typo against multi-word preferWords (e.g. "spiel des lebns" -> "Spiel des Lebens")
+      const prefTypo = this.findPreferTypoMatch(trimmed, preferWords);
+      if (prefTypo) {
+        return {
+          isValidWord: true,
+          normalizedWord: prefTypo.corrected,
+          autoCorrectedFrom: trimmed,
+          exactMatch: false,
+          isCompound: true,
+          isMultiWord: prefTypo.corrected.includes(' '),
+          plausiblePhrase: true,
+          isCustomWord: false,
+          caseMismatchOnly: false,
+          suggestions: [],
+          estimatedBaseRarity: this.estimateBaseRarity(prefTypo.corrected, true, tokens.length),
+          explanation: `${prefTypo.reason}: „${trimmed}“ → „${prefTypo.corrected}“.`,
+        };
+      }
+
+      // Validate each word token in the German dictionary / supplemental / glue words
+      const validatedTokens = tokens.map((tok, idx) => this.validatePhraseToken(tok, idx));
+      const allValid = validatedTokens.every((v) => v !== null);
+      if (allValid) {
+        const display = validatedTokens.join(' ');
+        return {
+          isValidWord: true,
+          normalizedWord: display,
+          exactMatch: true,
+          isCompound: true,
+          isMultiWord: true,
+          plausiblePhrase: true,
+          compoundParts: validatedTokens as string[],
+          isCustomWord: false,
+          caseMismatchOnly: false,
+          suggestions: [],
+          estimatedBaseRarity: this.estimateBaseRarity(display, true, tokens.length),
+          explanation: 'Gültige Wortgruppe erkannt.',
+        };
+      }
+
+      // Not all tokens are in the German dictionary (e.g. "Harry Potter", "Star Wars", "Rio de Janeiro"):
+      // mark plausiblePhrase so semantic AI validator can check whether it's a real fitting name/title!
+      return {
+        isValidWord: false,
+        normalizedWord: formatDisplayPhrase(trimmed),
+        exactMatch: false,
+        isCompound: false,
+        isMultiWord: true,
+        plausiblePhrase: looksLikePlausiblePhrase(trimmed),
+        isCustomWord: false,
+        caseMismatchOnly: false,
+        suggestions: [],
+        estimatedBaseRarity: this.estimateBaseRarity(trimmed, true, tokens.length),
+        explanation: `„${trimmed}“ nicht eindeutig erkannt.`,
+      };
+    }
+
+    // Hyphenated single token (e.g. "T-Shirt", "U-Boot", "3D-Drucker", "Sci-Fi")
+    if (trimmed.includes('-')) {
+      const capHyph = formatDisplayPhrase(trimmed);
+      if (this.isSingleTokenValid(trimmed) || this.isSingleTokenValid(capHyph)) {
+        const display = this.isSingleTokenValid(trimmed) ? trimmed : capHyph;
+        return {
+          isValidWord: true,
+          normalizedWord: display,
+          exactMatch: true,
+          isCompound: true,
+          compoundParts: display.split('-'),
+          isCustomWord: false,
+          caseMismatchOnly: false,
+          suggestions: [],
+          estimatedBaseRarity: this.estimateBaseRarity(display, true, 2),
           explanation: 'Gültig.',
         };
       }
-      const parts = trimmed.split('-');
+      const parts = trimmed.split('-').filter(Boolean);
       const allPartsValid = parts.every(
         (p) =>
           p.length >= 1 &&
           (p.length === 1
-            ? /^[A-ZÄÖÜ]$/.test(p)
-            : this.isSingleTokenValid(p) || this.isSingleTokenValid(this.capitalizeFirst(p)))
+            ? /^[A-Za-zÄÖÜäöü]$/.test(p)
+            : this.isSingleTokenValid(p) ||
+              this.isSingleTokenValid(this.capitalizeFirst(p.toLowerCase())) ||
+              /^\d+[A-Za-z]?$/.test(p))
       );
-      if (allPartsValid && parts.length <= 3) {
+      if (allPartsValid && parts.length >= 2 && parts.length <= 3) {
         return {
           isValidWord: true,
-          normalizedWord: trimmed,
+          normalizedWord: capHyph,
           exactMatch: false,
           isCompound: true,
           compoundParts: parts,
           isCustomWord: false,
           caseMismatchOnly: false,
           suggestions: [],
-          estimatedBaseRarity: this.estimateBaseRarity(trimmed, true, parts.length),
+          estimatedBaseRarity: this.estimateBaseRarity(capHyph, true, parts.length),
           explanation: `Gültige Wortverbindung (${parts.join(' + ')}).`,
         };
       }
@@ -556,17 +1060,18 @@ class GermanDictionaryEngine {
       };
     }
 
-    // 4. Ambiguous or invalid word -> reject with suggestion if available
+    // 4. Not found in German dictionary -> may still be a proper noun / brand / English title for semantic AI
     const rawSuggestions = spell.suggest(trimmed).slice(0, 3);
     return {
       isValidWord: false,
       normalizedWord: trimmed,
       exactMatch: false,
       isCompound: false,
+      plausiblePhrase: looksLikePlausiblePhrase(trimmed),
       isCustomWord: false,
       caseMismatchOnly: false,
       suggestions: rawSuggestions,
-      estimatedBaseRarity: 0,
+      estimatedBaseRarity: this.estimateBaseRarity(trimmed, false, 1),
       explanation:
         rawSuggestions.length > 0
           ? `„${trimmed}“ nicht eindeutig erkannt. Meintest du ${rawSuggestions.map((s) => `„${s}“`).join(' oder ')}?`
@@ -576,7 +1081,7 @@ class GermanDictionaryEngine {
 
   private estimateBaseRarity(word: string, isCompound: boolean, partsCount: number): number {
     const lower = word.toLowerCase();
-    const len = word.length;
+    const len = word.replace(/\s+/g, '').length;
     const rareChars = (lower.match(/[qxy]/g) ?? []).length;
     const specialChars = (lower.match(/[vjßäöü]/g) ?? []).length;
     const clusters = (lower.match(/(sch|chs|tz|ck|pf|ph|th|rh|qu)/g) ?? []).length;
@@ -593,16 +1098,16 @@ class GermanDictionaryEngine {
     }
 
     let score = 20;
-    score += Math.min(26, Math.round(Math.max(0, len - 4) * 2.3));
+    score += Math.min(26, Math.round(Math.max(0, len - 4) * 2.1));
     score += rareChars * 8;
     score += specialChars * 3;
     score += clusters * 3;
     score += doubleLetters * 2;
     if (isCompound) {
-      score += 12 + Math.min(Math.max(0, partsCount - 2), 3) * 8;
+      score += 10 + Math.min(Math.max(0, partsCount - 2), 3) * 7;
     }
     if (this.supplementalSet.has(word)) {
-      score += 10;
+      score += 8;
     }
 
     return Math.min(96, Math.max(16, score));

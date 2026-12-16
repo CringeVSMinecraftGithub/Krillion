@@ -585,9 +585,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
           ? '#FFB703'
           : '#00F5D4';
 
-  const typedChars = Array.from(wordInput.slice(0, 24));
-  const minLenRequired = room.settings.minWordLength || 3;
-  const trimmedLen = wordInput.trim().length;
+  const typedChars = Array.from(wordInput.slice(0, 42));
+  const minLenRequired = room.settings.minWordLength || 2;
+  const trimmedLen = wordInput.replace(/\s+/g, ' ').trim().length;
 
   return (
     <div className="max-w-6xl mx-auto w-full flex flex-col gap-4 sm:gap-5">
@@ -999,21 +999,29 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       </span>
                     ) : (
                       <AnimatePresence initial={false}>
-                        {typedChars.map((ch, idx) => (
-                          <motion.span
-                            key={`${idx}-${ch}`}
-                            initial={{ scale: 0.5, y: 6, opacity: 0 }}
-                            animate={{ scale: 1, y: 0, opacity: 1 }}
-                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-                            className={`inline-flex items-center justify-center min-w-[26px] h-8 px-1.5 rounded-lg font-mono text-sm font-extrabold border ${
-                              isFinalCheck
-                                ? 'bg-amber-400/15 border-amber-400/60 text-amber-200 shadow-[0_0_10px_rgba(255,183,3,0.2)]'
-                                : 'bg-[#00F5D4]/15 border-[#00F5D4]/60 text-[#00F5D4] shadow-[0_0_10px_rgba(0,245,212,0.2)]'
-                            }`}
-                          >
-                            {ch === ' ' ? '·' : ch.toUpperCase()}
-                          </motion.span>
-                        ))}
+                        {typedChars.map((ch, idx) =>
+                          ch === ' ' ? (
+                            <motion.span
+                              key={`${idx}-space`}
+                              className="w-2.5 h-8 inline-block shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <motion.span
+                              key={`${idx}-${ch}`}
+                              initial={{ scale: 0.5, y: 6, opacity: 0 }}
+                              animate={{ scale: 1, y: 0, opacity: 1 }}
+                              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                              className={`inline-flex items-center justify-center min-w-[26px] h-8 px-1.5 rounded-lg font-mono text-sm font-extrabold border ${
+                                isFinalCheck
+                                  ? 'bg-amber-400/15 border-amber-400/60 text-amber-200 shadow-[0_0_10px_rgba(255,183,3,0.2)]'
+                                  : 'bg-[#00F5D4]/15 border-[#00F5D4]/60 text-[#00F5D4] shadow-[0_0_10px_rgba(0,245,212,0.2)]'
+                              }`}
+                            >
+                              {ch.toUpperCase()}
+                            </motion.span>
+                          )
+                        )}
                       </AnimatePresence>
                     )}
                   </div>
@@ -1046,8 +1054,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     spellCheck={false}
                     placeholder={
                       isFinalCheck
-                        ? 'Letzte Chance! Wort + Enter...'
-                        : 'Wort eingeben + Enter...'
+                        ? 'Letzte Chance! Begriff + Enter...'
+                        : 'Wort oder Begriff + Enter...'
                     }
                     className={`flex-1 min-w-0 rounded-2xl bg-[#070B18] border-2 px-4 py-4 text-lg sm:text-xl font-semibold text-slate-50 placeholder:text-slate-500 focus:outline-none ${
                       isFinalCheck

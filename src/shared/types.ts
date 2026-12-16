@@ -13,6 +13,14 @@ export type CategoryId =
   | 'kultur'
   | 'sport'
   | 'wissenschaft'
+  | 'gaming'
+  | 'marken'
+  | 'reisen'
+  | 'party'
+  | 'schule'
+  | 'wetter'
+  | 'farben'
+  | 'mensch'
   | 'buchstaben'
   | 'komposita'
   | 'eigene';
@@ -26,10 +34,39 @@ export const CATEGORY_LABELS: Record<CategoryId, string> = {
   kultur: 'Musik, Film & Kunst',
   sport: 'Sport & Freizeit',
   wissenschaft: 'Wissen & Weltall',
+  gaming: 'Gaming & Internet',
+  marken: 'Marken & Shopping',
+  reisen: 'Reisen & Verkehr',
+  party: 'Feste & Party',
+  schule: 'Schule & Büro',
+  wetter: 'Wetter & Jahreszeiten',
+  farben: 'Farben & Formen',
+  mensch: 'Mensch & Familie',
   buchstaben: 'Buchstaben-Rätsel',
   komposita: 'Wort-Kombis',
   eigene: 'Eigene Aufgaben',
 };
+
+export const PLAYABLE_CATEGORIES: CategoryId[] = [
+  'tiere',
+  'geografie',
+  'essen',
+  'alltag',
+  'berufe',
+  'kultur',
+  'sport',
+  'wissenschaft',
+  'gaming',
+  'marken',
+  'reisen',
+  'party',
+  'schule',
+  'wetter',
+  'farben',
+  'mensch',
+  'buchstaben',
+  'komposita',
+];
 
 export interface RoomSettings {
   isPublic: boolean;
@@ -62,22 +99,11 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   roundDurationSec: 8,
   totalRounds: 15,
   difficulty: 'mittel',
-  enabledCategories: [
-    'tiere',
-    'geografie',
-    'essen',
-    'alltag',
-    'berufe',
-    'kultur',
-    'sport',
-    'wissenschaft',
-    'buchstaben',
-    'komposita',
-  ],
+  enabledCategories: [...PLAYABLE_CATEGORIES],
   excludedCategories: [],
   promptOrder: 'zufaellig',
-  minWordLength: 3,
-  maxWordLength: 28,
+  minWordLength: 2,
+  maxWordLength: 45,
   umlautPolicy: 'erlaubt',
   wordComplexity: 'ausgewogen',
   requiredAnswersPerRound: 1,

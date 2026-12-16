@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BookmarkPlus, Check, Heart, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import {
   CATEGORY_LABELS,
+  PLAYABLE_CATEGORIES,
   type CategoryId,
   type Difficulty,
   type PromptOrder,
@@ -18,22 +19,9 @@ interface LobbySettingsPanelProps {
   onNotify: (msg: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
-const ALL_CATEGORIES: CategoryId[] = [
-  'tiere',
-  'geografie',
-  'essen',
-  'alltag',
-  'berufe',
-  'kultur',
-  'sport',
-  'wissenschaft',
-  'buchstaben',
-  'komposita',
-];
-
 const TURN_SEC_OPTIONS = [5, 8, 10, 12, 15, 20];
 const LIVES_OPTIONS = [1, 2, 3, 4, 5];
-const ROUND_OPTIONS = [10, 15, 20, 30];
+const ROUND_OPTIONS = [10, 15, 20, 30, 50];
 
 export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
   settings,
@@ -254,7 +242,7 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
         {/* Max Questions */}
         <div className="flex flex-col gap-2">
           <label className="text-xs font-semibold text-slate-300">Max. Fragen</label>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-5 gap-1.5">
             {ROUND_OPTIONS.map((cnt) => (
               <button
                 key={cnt}
@@ -390,7 +378,7 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
                 <input
                   type="range"
                   min={8}
-                  max={35}
+                  max={60}
                   value={settings.maxWordLength}
                   onChange={(e) => onUpdateSettings({ maxWordLength: Number(e.target.value) })}
                   className="w-full accent-[#00F5D4]"
@@ -400,9 +388,33 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
 
             {/* Categories */}
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold text-slate-300">Kategorien</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-300">
+                  Kategorien (
+                  {
+                    PLAYABLE_CATEGORIES.filter(
+                      (c) =>
+                        settings.enabledCategories.includes(c) &&
+                        !settings.excludedCategories.includes(c)
+                    ).length
+                  }
+                  /{PLAYABLE_CATEGORIES.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      enabledCategories: [...PLAYABLE_CATEGORIES],
+                      excludedCategories: [],
+                    })
+                  }
+                  className="text-[11px] font-semibold text-[#00F5D4] hover:text-cyan-200 transition-colors"
+                >
+                  Alle an
+                </button>
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {ALL_CATEGORIES.map((cat) => {
+                {PLAYABLE_CATEGORIES.map((cat) => {
                   const active =
                     settings.enabledCategories.includes(cat) &&
                     !settings.excludedCategories.includes(cat);
