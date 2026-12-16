@@ -1,5 +1,6 @@
 import { customAlphabet } from 'nanoid';
 import type {
+  AvatarId,
   JokerType,
   MatchWinReason,
   MyRoundSubmission,
@@ -7,6 +8,8 @@ import type {
   PlayerJoker,
   PublicRoomListing,
   RarityTier,
+  ReactionEmoji,
+  ReactionEvent,
   RoomPhase,
   RoomSettings,
   RoomStatePayload,
@@ -16,7 +19,12 @@ import type {
   TypingPreviewState,
   WordValidationResult,
 } from '../src/shared/types.ts';
-import { DEFAULT_ROOM_SETTINGS } from '../src/shared/types.ts';
+import {
+  AVATAR_IDS,
+  DEFAULT_ROOM_SETTINGS,
+  PLAYER_COLORS,
+  REACTION_EMOJIS,
+} from '../src/shared/types.ts';
 import {
   getCategoryLabel,
   getPromptById,
@@ -56,25 +64,37 @@ function sleepJitter(): Promise<void> {
 
 const generateRoomCode = customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6);
 
-export const PLAYER_COLORS = [
-  '#00F5D4',
-  '#FF2A85',
-  '#FFB703',
-  '#38BDF8',
-  '#A78BFA',
-  '#34D399',
-  '#FB7185',
-  '#60A5FA',
-  '#FACC15',
-  '#E879F9',
-  '#4ADE80',
-  '#F97316',
-];
+export { PLAYER_COLORS };
+
+const VALID_COLORS = new Set<string>(PLAYER_COLORS);
+const VALID_AVATARS = new Set<string>(AVATAR_IDS);
+const VALID_REACTIONS = new Set<string>(REACTION_EMOJIS);
+export const REACTION_TTL_MS = 4500;
+const REACTION_COOLDOWN_MS = 900;
+const MAX_RECENT_REACTIONS = 8;
+
+function pickValidColor(raw: unknown): string | undefined {
+  return typeof raw === 'string' && VALID_COLORS.has(raw) ? raw : undefined;
+}
+
+function pickValidAvatar(raw: unknown): AvatarId | undefined {
+  return typeof raw === 'string' && VALID_AVATARS.has(raw) ? (raw as AvatarId) : undefined;
+}
+
+function pickValidReaction(raw: unknown): ReactionEmoji | undefined {
+  return typeof raw === 'string' && VALID_REACTIONS.has(raw) ? (raw as ReactionEmoji) : undefined;
+}
+
+function pruneReactions(list: ReactionEvent[] | undefined, now: number): ReactionEvent[] {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  return list.filter((r) => now - r.createdAt <= REACTION_TTL_MS).slice(-MAX_RECENT_REACTIONS);
+}
 
 export interface SerializablePlayer {
   id: string;
   name: string;
   color: string;
+  avatar?: AvatarId;
   isHost: boolean;
   connected: boolean;
   isReady: boolean;
@@ -85,6 +105,9 @@ export interface SerializablePlayer {
   score: number;
   depthMeters: number;
   streak: number;
+  bestStreak?: number;
+  jokersUsedCount?: number;
+  closestSaveMs?: number;
   roundStatus: 'wartend' | 'aktiv' | 'fertig' | 'ausgeschieden';
   wrongAttemptsThisRound: number;
   correctWordsTotal: number;
@@ -97,6 +120,7 @@ export interface SerializablePlayer {
   extraTurnsOwed?: number;
   doublePointsActive?: boolean;
   lastSubmitAt: number;
+  lastReactionAt?: number;
   lastSeenAt: number;
 }
 
@@ -118,6 +142,7 @@ export interface SerializableRoom {
   usedWordsInRound: TurnWordEntry[];
   lastTurnEvent?: TurnEventNotice;
   typingPreview?: TypingPreviewState;
+  recentReactions?: ReactionEvent[];
   winnerId?: string;
   winReason?: MatchWinReason;
   eventCounter: number;
@@ -186,7 +211,8 @@ export function mergeRoomSettings(
 export async function createStoredRoom(
   playerName: string,
   playerToken: string,
-  partialSettings?: Partial<RoomSettings>
+  partialSettings?: Partial<RoomSettings>,
+  profile?: { color?: unknown; avatar?: unknown }
 ): Promise<{ room: SerializableRoom; playerId: string }> {
   const settings = mergeRoomSettings(DEFAULT_ROOM_SETTINGS, partialSettings ?? {});
   const playerId = playerToken || generateRoomCode();
@@ -195,7 +221,8 @@ export async function createStoredRoom(
   const player: SerializablePlayer = {
     id: playerId,
     name: sanitizeName(playerName) || 'Spieler 1',
-    color: PLAYER_COLORS[0],
+    color: pickValidColor(profile?.color) ?? PLAYER_COLORS[0],
+    avatar: pickValidAvatar(profile?.avatar) ?? AVATAR_IDS[0],
     isHost: true,
     connected: true,
     isReady: true,
@@ -206,6 +233,8 @@ export async function createStoredRoom(
     score: 0,
     depthMeters: 0,
     streak: 0,
+    bestStreak: 0,
+    jokersUsedCount: 0,
     roundStatus: 'wartend',
     wrongAttemptsThisRound: 0,
     correctWordsTotal: 0,
@@ -236,6 +265,7 @@ export async function createStoredRoom(
       turnNumber: 0,
       turnsOnCurrentPrompt: 0,
       usedWordsInRound: [],
+      recentReactions: [],
       eventCounter: 1,
       updatedAt: now,
     };
@@ -262,6 +292,7 @@ export async function createStoredRoom(
     turnNumber: 0,
     turnsOnCurrentPrompt: 0,
     usedWordsInRound: [],
+    recentReactions: [],
     eventCounter: 1,
     updatedAt: now,
   };
@@ -325,7 +356,8 @@ export async function getAndAdvanceStoredRoom(
 export async function joinStoredRoom(
   roomCode: string,
   playerName: string,
-  playerToken: string
+  playerToken: string,
+  profile?: { color?: unknown; avatar?: unknown }
 ): Promise<{ room?: SerializableRoom; error?: string; notFound?: boolean }> {
   const code = roomCode.trim().toUpperCase();
 
@@ -342,11 +374,18 @@ export async function joinStoredRoom(
     const existing = room.players[playerToken];
     if (existing) {
       const cleanName = sanitizeName(playerName);
+      const validColor = pickValidColor(profile?.color);
+      const validAvatar = pickValidAvatar(profile?.avatar);
       const nameChanged = Boolean(cleanName && cleanName !== existing.name);
-      const needsSave = timerChanged || !existing.connected || nameChanged;
+      const colorChanged = Boolean(validColor && validColor !== existing.color);
+      const avatarChanged = Boolean(validAvatar && validAvatar !== existing.avatar);
+      const needsSave =
+        timerChanged || !existing.connected || nameChanged || colorChanged || avatarChanged;
       existing.connected = true;
       existing.lastSeenAt = now;
       if (cleanName) existing.name = cleanName;
+      if (validColor) existing.color = validColor;
+      if (validAvatar) existing.avatar = validAvatar;
       if (!needsSave) {
         return { room };
       }
@@ -375,8 +414,18 @@ export async function joinStoredRoom(
 
     const usedColors = new Set(Object.values(room.players).map((p) => p.color));
     const color =
+      pickValidColor(profile?.color) ??
       PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
       PLAYER_COLORS[room.playerOrder.length % PLAYER_COLORS.length];
+    const usedAvatars = new Set(
+      Object.values(room.players)
+        .map((p) => p.avatar)
+        .filter((a): a is AvatarId => Boolean(a))
+    );
+    const avatar =
+      pickValidAvatar(profile?.avatar) ??
+      AVATAR_IDS.find((a) => !usedAvatars.has(a)) ??
+      AVATAR_IDS[room.playerOrder.length % AVATAR_IDS.length];
 
     const isMidGame = room.phase !== 'LOBBY';
     const cleanName =
@@ -386,6 +435,7 @@ export async function joinStoredRoom(
       id: playerToken,
       name: cleanName,
       color,
+      avatar,
       isHost: Object.keys(room.players).length === 0,
       connected: true,
       isReady: false,
@@ -396,6 +446,8 @@ export async function joinStoredRoom(
       score: 0,
       depthMeters: 0,
       streak: 0,
+      bestStreak: 0,
+      jokersUsedCount: 0,
       roundStatus: isMidGame ? 'ausgeschieden' : 'wartend',
       wrongAttemptsThisRound: 0,
       correctWordsTotal: 0,
@@ -457,8 +509,13 @@ function getPromptPool(room: SerializableRoom): PromptDefinition[] {
 function normalizeLoadedRoom(room: SerializableRoom, version: number): SerializableRoom {
   room.version = version;
   room.settings = mergeRoomSettings(DEFAULT_ROOM_SETTINGS, room.settings ?? {});
+  room.recentReactions = Array.isArray(room.recentReactions) ? room.recentReactions : [];
   for (const p of Object.values(room.players ?? {})) {
     if (p.isHost) p.isReady = true;
+    p.avatar = pickValidAvatar(p.avatar);
+    if (typeof p.bestStreak !== 'number') p.bestStreak = 0;
+    if (typeof p.jokersUsedCount !== 'number') p.jokersUsedCount = 0;
+    if (typeof p.closestSaveMs !== 'number') p.closestSaveMs = undefined;
     if (!Array.isArray(p.jokers)) p.jokers = [];
     if (typeof p.extraTurnsOwed !== 'number') p.extraTurnsOwed = 0;
     if (typeof p.doublePointsActive !== 'boolean') p.doublePointsActive = false;
@@ -920,6 +977,27 @@ export async function handleStoredRoomAction(params: {
         break;
       }
 
+      case 'update_profile': {
+        if (typeof params.action.name === 'string') {
+          const clean = sanitizeName(params.action.name);
+          if (clean && clean !== player.name) {
+            player.name = clean;
+            mutated = true;
+          }
+        }
+        const validColor = pickValidColor(params.action.color);
+        if (validColor && validColor !== player.color) {
+          player.color = validColor;
+          mutated = true;
+        }
+        const validAvatar = pickValidAvatar(params.action.avatar);
+        if (validAvatar && validAvatar !== player.avatar) {
+          player.avatar = validAvatar;
+          mutated = true;
+        }
+        break;
+      }
+
       case 'toggle_ready':
         if (room.phase === 'LOBBY' && !player.isHost) {
           player.isReady = !player.isReady;
@@ -973,6 +1051,7 @@ export async function handleStoredRoomAction(params: {
         room.usedWordsInRound = [];
         room.lastTurnEvent = undefined;
         room.typingPreview = undefined;
+        room.recentReactions = [];
         room.winnerId = undefined;
         room.winReason = undefined;
         room.activePlayerId = null;
@@ -985,6 +1064,9 @@ export async function handleStoredRoomAction(params: {
           p.score = 0;
           p.depthMeters = 0;
           p.streak = 0;
+          p.bestStreak = 0;
+          p.jokersUsedCount = 0;
+          p.closestSaveMs = undefined;
           p.roundStatus = 'wartend';
           p.wrongAttemptsThisRound = 0;
           p.correctWordsTotal = 0;
@@ -1073,6 +1155,7 @@ export async function handleStoredRoomAction(params: {
         room.usedWordsInRound = [];
         room.lastTurnEvent = undefined;
         room.typingPreview = undefined;
+        room.recentReactions = [];
         room.winnerId = undefined;
         room.winReason = undefined;
         room.turnEndsAt = undefined;
@@ -1087,6 +1170,9 @@ export async function handleStoredRoomAction(params: {
           p.score = 0;
           p.depthMeters = 0;
           p.streak = 0;
+          p.bestStreak = 0;
+          p.jokersUsedCount = 0;
+          p.closestSaveMs = undefined;
           p.roundStatus = 'wartend';
           p.wrongAttemptsThisRound = 0;
           p.lastWord = undefined;
@@ -1274,6 +1360,15 @@ export async function handleStoredRoomAction(params: {
         player.score += finalPoints;
         player.depthMeters = player.score * 10;
         player.streak = (player.streak ?? 0) + 1;
+        if (player.streak > (player.bestStreak ?? 0)) {
+          player.bestStreak = player.streak;
+        }
+        if (typeof room.turnEndsAt === 'number') {
+          const remainingAtAccept = Math.max(0, room.turnEndsAt - Date.now());
+          if (player.closestSaveMs === undefined || remainingAtAccept < player.closestSaveMs) {
+            player.closestSaveMs = remainingAtAccept;
+          }
+        }
         player.correctWordsTotal += 1;
         if (finalResult.rarityTier === 'krillion') player.krillionCount += 1;
         player.lastWord = {
@@ -1349,6 +1444,25 @@ export async function handleStoredRoomAction(params: {
           };
           mutated = true;
         }
+        break;
+      }
+
+      case 'send_reaction': {
+        const emoji = pickValidReaction(params.action.emoji);
+        if (!emoji) break;
+        if (player.lastReactionAt && now - player.lastReactionAt < REACTION_COOLDOWN_MS) break;
+        player.lastReactionAt = now;
+        const fresh = pruneReactions(room.recentReactions, now);
+        fresh.push({
+          id: `${now}_${room.eventCounter++}_${player.id.slice(0, 6)}`,
+          playerId: player.id,
+          playerName: player.name,
+          playerColor: player.color,
+          emoji,
+          createdAt: now,
+        });
+        room.recentReactions = fresh.slice(-MAX_RECENT_REACTIONS);
+        mutated = true;
         break;
       }
 
@@ -1433,6 +1547,7 @@ export async function handleStoredRoomAction(params: {
         }
 
         player.jokers.splice(idx, 1);
+        player.jokersUsedCount = (player.jokersUsedCount ?? 0) + 1;
         const message = describeJokerUsage(player.name, jokerType, resolvedTarget?.name);
         room.lastTurnEvent = {
           id: room.eventCounter++,
@@ -1569,6 +1684,7 @@ export function buildClientRoomState(
     id: p.id,
     name: p.name,
     color: p.color,
+    avatar: p.avatar,
     isHost: p.isHost,
     connected: p.connected,
     isReady: p.isReady,
@@ -1578,6 +1694,9 @@ export function buildClientRoomState(
     score: p.score,
     depthMeters: p.depthMeters,
     streak: p.streak ?? 0,
+    bestStreak: p.bestStreak ?? 0,
+    jokersUsedCount: p.jokersUsedCount ?? 0,
+    closestSaveMs: p.closestSaveMs,
     roundStatus: p.roundStatus,
     acceptedCountThisRound: p.myAcceptedInPrompt.length,
     wrongAttemptsThisRound: p.wrongAttemptsThisRound,
@@ -1649,6 +1768,7 @@ export function buildClientRoomState(
       room.typingPreview.playerId === room.activePlayerId
         ? room.typingPreview
         : undefined,
+    recentReactions: pruneReactions(room.recentReactions, Date.now()),
     myAcceptedAnswers: me?.myAcceptedInPrompt ?? [],
     myJokers: Array.isArray(me?.jokers) ? me.jokers : [],
     gameWinner:

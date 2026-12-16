@@ -1,6 +1,7 @@
 import { customAlphabet } from 'nanoid';
 import type { WebSocket } from 'ws';
 import type {
+  AvatarId,
   ClientToServerMessage,
   JokerType,
   MatchWinReason,
@@ -9,6 +10,8 @@ import type {
   PlayerJoker,
   PublicRoomListing,
   RarityTier,
+  ReactionEmoji,
+  ReactionEvent,
   RoomPhase,
   RoomSettings,
   RoomStatePayload,
@@ -19,7 +22,12 @@ import type {
   TypingPreviewState,
   WordValidationResult,
 } from '../src/shared/types.ts';
-import { DEFAULT_ROOM_SETTINGS } from '../src/shared/types.ts';
+import {
+  AVATAR_IDS,
+  DEFAULT_ROOM_SETTINGS,
+  PLAYER_COLORS,
+  REACTION_EMOJIS,
+} from '../src/shared/types.ts';
 import {
   StorageUnavailableError,
   deleteRoomStateJson,
@@ -53,25 +61,30 @@ import {
 
 const generateRoomCode = customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6);
 
-const PLAYER_COLORS = [
-  '#00F5D4', // Neon Cyan/Teal
-  '#FF2A85', // Neon Magenta
-  '#FFB703', // Neon Amber
-  '#38BDF8', // Electric Sky
-  '#A78BFA', // Neon Violet
-  '#34D399', // Neon Emerald
-  '#FB7185', // Coral Pink
-  '#60A5FA', // Cobalt Blue
-  '#FACC15', // Electric Yellow
-  '#E879F9', // Orchid
-  '#4ADE80', // Lime
-  '#F97316', // Bright Orange
-];
+const VALID_COLORS = new Set<string>(PLAYER_COLORS);
+const VALID_AVATARS = new Set<string>(AVATAR_IDS);
+const VALID_REACTIONS = new Set<string>(REACTION_EMOJIS);
+const REACTION_TTL_MS = 4500;
+const REACTION_COOLDOWN_MS = 900;
+const MAX_RECENT_REACTIONS = 8;
+
+function pickValidColor(raw: unknown): string | undefined {
+  return typeof raw === 'string' && VALID_COLORS.has(raw) ? raw : undefined;
+}
+
+function pickValidAvatar(raw: unknown): AvatarId | undefined {
+  return typeof raw === 'string' && VALID_AVATARS.has(raw) ? (raw as AvatarId) : undefined;
+}
+
+function pickValidReaction(raw: unknown): ReactionEmoji | undefined {
+  return typeof raw === 'string' && VALID_REACTIONS.has(raw) ? (raw as ReactionEmoji) : undefined;
+}
 
 interface InternalPlayer {
   id: string;
   name: string;
   color: string;
+  avatar?: AvatarId;
   isHost: boolean;
   connected: boolean;
   isReady: boolean;
@@ -82,6 +95,9 @@ interface InternalPlayer {
   score: number;
   depthMeters: number;
   streak: number;
+  bestStreak?: number;
+  jokersUsedCount?: number;
+  closestSaveMs?: number;
   roundStatus: 'wartend' | 'aktiv' | 'fertig' | 'ausgeschieden';
   wrongAttemptsThisRound: number;
   correctWordsTotal: number;
@@ -94,6 +110,7 @@ interface InternalPlayer {
   extraTurnsOwed: number;
   doublePointsActive: boolean;
   lastSubmitAt: number;
+  lastReactionAt?: number;
   disconnectTimer?: NodeJS.Timeout;
   ws?: WebSocket;
 }
@@ -116,6 +133,7 @@ interface InternalRoom {
   usedWordsLowerSet: Set<string>;
   lastTurnEvent?: TurnEventNotice;
   typingPreview?: TypingPreviewState;
+  recentReactions: ReactionEvent[];
   winnerId?: string;
   winReason?: MatchWinReason;
   eventCounter: number;
@@ -263,6 +281,7 @@ export class RoomManager {
         id: p.id,
         name: p.name,
         color: p.color,
+        avatar: p.avatar,
         isHost: p.isHost,
         connected: p.connected,
         isReady: p.isReady,
@@ -273,6 +292,9 @@ export class RoomManager {
         score: p.score,
         depthMeters: p.depthMeters,
         streak: p.streak,
+        bestStreak: p.bestStreak ?? 0,
+        jokersUsedCount: p.jokersUsedCount ?? 0,
+        closestSaveMs: p.closestSaveMs,
         roundStatus: p.roundStatus,
         wrongAttemptsThisRound: p.wrongAttemptsThisRound,
         correctWordsTotal: p.correctWordsTotal,
@@ -335,6 +357,10 @@ export class RoomManager {
       for (const p of parsed.players) {
         playersMap.set(p.id, {
           ...p,
+          avatar: pickValidAvatar(p.avatar),
+          bestStreak: Number(p.bestStreak ?? 0),
+          jokersUsedCount: Number(p.jokersUsedCount ?? 0),
+          closestSaveMs: typeof p.closestSaveMs === 'number' ? p.closestSaveMs : undefined,
           isReady: p.isHost ? true : Boolean(p.isReady),
           jokers: Array.isArray(p.jokers) ? p.jokers : [],
           safeForPromptRound: p.safeForPromptRound,
@@ -373,6 +399,7 @@ export class RoomManager {
           (parsed.usedWordsInRound ?? []).map((w) => w.word.toLowerCase())
         ),
         lastTurnEvent: parsed.lastTurnEvent,
+        recentReactions: [],
         winnerId: parsed.winnerId,
         winReason: parsed.winReason,
         eventCounter: parsed.eventCounter ?? 1,
@@ -456,7 +483,10 @@ export class RoomManager {
 
     if (msg.type === 'create_room') {
       try {
-        await this.createRoom(ws, msg.playerName, msg.playerToken, msg.settings);
+        await this.createRoom(ws, msg.playerName, msg.playerToken, msg.settings, {
+          color: msg.color,
+          avatar: msg.avatar,
+        });
       } catch (err) {
         this.send(ws, {
           type: 'error',
@@ -470,7 +500,10 @@ export class RoomManager {
     }
 
     if (msg.type === 'join_room') {
-      await this.joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken);
+      await this.joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken, {
+        color: msg.color,
+        avatar: msg.avatar,
+      });
       return;
     }
 
@@ -532,6 +565,13 @@ export class RoomManager {
         const cleanName = this.sanitizeName(msg.name);
         if (cleanName) {
           player.name = cleanName;
+          this.broadcastRoomState(room);
+        }
+        break;
+      }
+
+      case 'update_profile': {
+        if (this.applyProfileUpdate(player, msg.name, msg.color, msg.avatar)) {
           this.broadcastRoomState(room);
         }
         break;
@@ -613,6 +653,10 @@ export class RoomManager {
         this.handleTypingPreview(room, player, msg.text);
         break;
 
+      case 'send_reaction':
+        this.handleSendReaction(room, player, msg.emoji);
+        break;
+
       case 'use_joker': {
         const err = this.handleUseJoker(room, player, msg.jokerId, msg.targetPlayerId);
         if (err) {
@@ -628,13 +672,15 @@ export class RoomManager {
   public async createRoomHttp(
     rawName: string,
     playerToken: string,
-    partialSettings?: Partial<RoomSettings>
+    partialSettings?: Partial<RoomSettings>,
+    profile?: { color?: unknown; avatar?: unknown }
   ): Promise<RoomStatePayload> {
     const { room, playerId } = await this.createRoomInternal(
       undefined,
       rawName,
       playerToken,
-      partialSettings
+      partialSettings,
+      profile
     );
     return this.buildRoomStateForPlayer(room, playerId);
   }
@@ -642,7 +688,8 @@ export class RoomManager {
   public async joinRoomHttp(
     rawCode: string,
     rawName: string,
-    playerToken: string
+    playerToken: string,
+    profile?: { color?: unknown; avatar?: unknown }
   ): Promise<{ state?: RoomStatePayload; error?: string }> {
     const code = rawCode.trim().toUpperCase();
     const room = await this.ensureRoomLoaded(code);
@@ -658,6 +705,10 @@ export class RoomManager {
       existing.connected = true;
       const cleanName = this.sanitizeName(rawName);
       if (cleanName) existing.name = cleanName;
+      const validColor = pickValidColor(profile?.color);
+      if (validColor) existing.color = validColor;
+      const validAvatar = pickValidAvatar(profile?.avatar);
+      if (validAvatar) existing.avatar = validAvatar;
       this.advanceRoomClock(room);
       this.broadcastRoomState(room);
       return { state: this.buildRoomStateForPlayer(room, existing.id) };
@@ -667,7 +718,7 @@ export class RoomManager {
       return { error: 'Raum ist voll.' };
     }
 
-    const player = this.addNewPlayerToRoom(room, rawName, playerToken, undefined);
+    const player = this.addNewPlayerToRoom(room, rawName, playerToken, undefined, profile);
     this.broadcastEvent(room, `${player.name} ist beigetreten.`, 'info');
     this.broadcastRoomState(room);
     return { state: this.buildRoomStateForPlayer(room, player.id) };
@@ -742,6 +793,20 @@ export class RoomManager {
         const clean = this.sanitizeName(String(params.action.name || ''));
         if (clean) {
           player.name = clean;
+          this.broadcastRoomState(room);
+        }
+        return { state: this.buildRoomStateForPlayer(room, player.id) };
+      }
+
+      case 'update_profile': {
+        if (
+          this.applyProfileUpdate(
+            player,
+            params.action.name,
+            params.action.color,
+            params.action.avatar
+          )
+        ) {
           this.broadcastRoomState(room);
         }
         return { state: this.buildRoomStateForPlayer(room, player.id) };
@@ -839,6 +904,10 @@ export class RoomManager {
         this.handleTypingPreview(room, player, params.action.text);
         return {};
 
+      case 'send_reaction':
+        this.handleSendReaction(room, player, params.action.emoji);
+        return {};
+
       case 'use_joker': {
         const err = this.handleUseJoker(
           room,
@@ -862,7 +931,8 @@ export class RoomManager {
     ws: WebSocket,
     rawName: string,
     playerToken: string,
-    partialSettings?: Partial<RoomSettings>
+    partialSettings?: Partial<RoomSettings>,
+    profile?: { color?: unknown; avatar?: unknown }
   ): Promise<void> {
     const prev = this.socketToPlayer.get(ws);
     if (prev) {
@@ -873,7 +943,8 @@ export class RoomManager {
       ws,
       rawName,
       playerToken,
-      partialSettings
+      partialSettings,
+      profile
     );
     this.socketToPlayer.set(ws, { roomCode: room.code, playerId });
     this.broadcastRoomState(room);
@@ -883,7 +954,8 @@ export class RoomManager {
     ws: WebSocket | undefined,
     rawName: string,
     playerToken: string,
-    partialSettings?: Partial<RoomSettings>
+    partialSettings?: Partial<RoomSettings>,
+    profile?: { color?: unknown; avatar?: unknown }
   ): Promise<{ room: InternalRoom; playerId: string }> {
     let code = generateRoomCode();
     while (this.rooms.has(code) || (await loadRoomStateJson(code))) {
@@ -896,7 +968,8 @@ export class RoomManager {
     const player: InternalPlayer = {
       id: playerId,
       name: this.sanitizeName(rawName) || 'Spieler 1',
-      color: PLAYER_COLORS[0],
+      color: pickValidColor(profile?.color) ?? PLAYER_COLORS[0],
+      avatar: pickValidAvatar(profile?.avatar) ?? AVATAR_IDS[0],
       isHost: true,
       connected: true,
       isReady: true,
@@ -907,6 +980,8 @@ export class RoomManager {
       score: 0,
       depthMeters: 0,
       streak: 0,
+      bestStreak: 0,
+      jokersUsedCount: 0,
       roundStatus: 'wartend',
       wrongAttemptsThisRound: 0,
       correctWordsTotal: 0,
@@ -935,6 +1010,7 @@ export class RoomManager {
       turnsOnCurrentPrompt: 0,
       usedWordsInRound: [],
       usedWordsLowerSet: new Set(),
+      recentReactions: [],
       eventCounter: 1,
       updatedAt: Date.now(),
     };
@@ -948,12 +1024,23 @@ export class RoomManager {
     room: InternalRoom,
     rawName: string,
     playerToken: string,
-    ws: WebSocket | undefined
+    ws: WebSocket | undefined,
+    profile?: { color?: unknown; avatar?: unknown }
   ): InternalPlayer {
     const usedColors = new Set(Array.from(room.players.values()).map((p) => p.color));
     const availableColor =
+      pickValidColor(profile?.color) ??
       PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
       PLAYER_COLORS[room.players.size % PLAYER_COLORS.length];
+    const usedAvatars = new Set(
+      Array.from(room.players.values())
+        .map((p) => p.avatar)
+        .filter((a): a is AvatarId => Boolean(a))
+    );
+    const availableAvatar =
+      pickValidAvatar(profile?.avatar) ??
+      AVATAR_IDS.find((a) => !usedAvatars.has(a)) ??
+      AVATAR_IDS[room.players.size % AVATAR_IDS.length];
 
     const playerId = playerToken || generateRoomCode();
     const playerName = this.sanitizeName(rawName) || `Spieler ${room.players.size + 1}`;
@@ -963,6 +1050,7 @@ export class RoomManager {
       id: playerId,
       name: playerName,
       color: availableColor,
+      avatar: availableAvatar,
       isHost: room.players.size === 0,
       connected: true,
       isReady: false,
@@ -973,6 +1061,8 @@ export class RoomManager {
       score: 0,
       depthMeters: 0,
       streak: 0,
+      bestStreak: 0,
+      jokersUsedCount: 0,
       roundStatus: isMidGame ? 'ausgeschieden' : 'wartend',
       wrongAttemptsThisRound: 0,
       correctWordsTotal: 0,
@@ -998,7 +1088,8 @@ export class RoomManager {
     ws: WebSocket,
     rawCode: string,
     rawName: string,
-    playerToken: string
+    playerToken: string,
+    profile?: { color?: unknown; avatar?: unknown }
   ): Promise<void> {
     const code = rawCode.trim().toUpperCase();
     let room: InternalRoom | undefined;
@@ -1033,6 +1124,10 @@ export class RoomManager {
       existing.connected = true;
       const cleanName = this.sanitizeName(rawName);
       if (cleanName) existing.name = cleanName;
+      const validColor = pickValidColor(profile?.color);
+      if (validColor) existing.color = validColor;
+      const validAvatar = pickValidAvatar(profile?.avatar);
+      if (validAvatar) existing.avatar = validAvatar;
 
       this.socketToPlayer.set(ws, { roomCode: code, playerId: existing.id });
       this.advanceRoomClock(room);
@@ -1054,7 +1149,7 @@ export class RoomManager {
       if (prevRoom) this.removePlayerFromRoom(prevRoom, prev.playerId, true);
     }
 
-    const player = this.addNewPlayerToRoom(room, rawName, playerToken, ws);
+    const player = this.addNewPlayerToRoom(room, rawName, playerToken, ws, profile);
     this.socketToPlayer.set(ws, { roomCode: code, playerId: player.id });
     this.broadcastEvent(room, `${player.name} ist beigetreten.`, 'info');
     this.broadcastRoomState(room);
@@ -1215,6 +1310,7 @@ export class RoomManager {
     room.usedWordsLowerSet.clear();
     room.lastTurnEvent = undefined;
     room.typingPreview = undefined;
+    room.recentReactions = [];
     room.winnerId = undefined;
     room.winReason = undefined;
     room.activePlayerId = null;
@@ -1227,6 +1323,9 @@ export class RoomManager {
       p.score = 0;
       p.depthMeters = 0;
       p.streak = 0;
+      p.bestStreak = 0;
+      p.jokersUsedCount = 0;
+      p.closestSaveMs = undefined;
       p.roundStatus = 'wartend';
       p.wrongAttemptsThisRound = 0;
       p.correctWordsTotal = 0;
@@ -1800,6 +1899,15 @@ export class RoomManager {
     player.score += finalPoints;
     player.depthMeters = player.score * 10;
     player.streak += 1;
+    if (player.streak > (player.bestStreak ?? 0)) {
+      player.bestStreak = player.streak;
+    }
+    if (typeof room.turnEndsAt === 'number') {
+      const remainingAtAccept = Math.max(0, room.turnEndsAt - Date.now());
+      if (player.closestSaveMs === undefined || remainingAtAccept < player.closestSaveMs) {
+        player.closestSaveMs = remainingAtAccept;
+      }
+    }
     player.correctWordsTotal += 1;
     if (finalResult.rarityTier === 'krillion') {
       player.krillionCount += 1;
@@ -1896,6 +2004,67 @@ export class RoomManager {
     }
   }
 
+  private applyProfileUpdate(
+    player: InternalPlayer,
+    rawName: unknown,
+    rawColor: unknown,
+    rawAvatar: unknown
+  ): boolean {
+    let changed = false;
+    if (typeof rawName === 'string') {
+      const clean = this.sanitizeName(rawName);
+      if (clean && clean !== player.name) {
+        player.name = clean;
+        changed = true;
+      }
+    }
+    const validColor = pickValidColor(rawColor);
+    if (validColor && validColor !== player.color) {
+      player.color = validColor;
+      changed = true;
+    }
+    const validAvatar = pickValidAvatar(rawAvatar);
+    if (validAvatar && validAvatar !== player.avatar) {
+      player.avatar = validAvatar;
+      changed = true;
+    }
+    return changed;
+  }
+
+  private pruneReactions(room: InternalRoom, now: number): ReactionEvent[] {
+    const fresh = (room.recentReactions ?? []).filter((r) => now - r.createdAt <= REACTION_TTL_MS);
+    room.recentReactions = fresh.slice(-MAX_RECENT_REACTIONS);
+    return room.recentReactions;
+  }
+
+  private handleSendReaction(room: InternalRoom, player: InternalPlayer, rawEmoji: unknown): void {
+    const emoji = pickValidReaction(rawEmoji);
+    if (!emoji) return;
+    const now = Date.now();
+    if (player.lastReactionAt && now - player.lastReactionAt < REACTION_COOLDOWN_MS) return;
+    player.lastReactionAt = now;
+
+    const reaction: ReactionEvent = {
+      id: `${now}_${room.eventCounter++}_${player.id.slice(0, 6)}`,
+      playerId: player.id,
+      playerName: player.name,
+      playerColor: player.color,
+      emoji,
+      createdAt: now,
+    };
+    const list = this.pruneReactions(room, now);
+    list.push(reaction);
+    if (list.length > MAX_RECENT_REACTIONS) {
+      room.recentReactions = list.slice(-MAX_RECENT_REACTIONS);
+    }
+
+    for (const member of room.players.values()) {
+      if (member.ws) {
+        this.send(member.ws, { type: 'reaction', reaction });
+      }
+    }
+  }
+
   private handleUseJoker(
     room: InternalRoom,
     player: InternalPlayer,
@@ -1966,6 +2135,7 @@ export class RoomManager {
 
     // Consume joker immediately to prevent double-activation
     player.jokers.splice(idx, 1);
+    player.jokersUsedCount = (player.jokersUsedCount ?? 0) + 1;
 
     const message = describeJokerUsage(player.name, jokerType, resolvedTarget?.name);
     room.lastTurnEvent = {
@@ -2103,6 +2273,7 @@ export class RoomManager {
     room.usedWordsLowerSet.clear();
     room.lastTurnEvent = undefined;
     room.typingPreview = undefined;
+    room.recentReactions = [];
     room.winnerId = undefined;
     room.winReason = undefined;
     room.turnEndsAt = undefined;
@@ -2118,6 +2289,9 @@ export class RoomManager {
       p.score = 0;
       p.depthMeters = 0;
       p.streak = 0;
+      p.bestStreak = 0;
+      p.jokersUsedCount = 0;
+      p.closestSaveMs = undefined;
       p.roundStatus = 'wartend';
       p.wrongAttemptsThisRound = 0;
       p.lastWord = undefined;
@@ -2141,6 +2315,7 @@ export class RoomManager {
       id: p.id,
       name: p.name,
       color: p.color,
+      avatar: p.avatar,
       isHost: p.isHost,
       connected: p.connected,
       isReady: p.isReady,
@@ -2150,6 +2325,9 @@ export class RoomManager {
       score: p.score,
       depthMeters: p.depthMeters,
       streak: p.streak,
+      bestStreak: p.bestStreak ?? 0,
+      jokersUsedCount: p.jokersUsedCount ?? 0,
+      closestSaveMs: p.closestSaveMs,
       roundStatus: p.roundStatus,
       acceptedCountThisRound: p.myAcceptedInPrompt.length,
       wrongAttemptsThisRound: p.wrongAttemptsThisRound,
@@ -2222,6 +2400,7 @@ export class RoomManager {
         room.typingPreview.playerId === room.activePlayerId
           ? room.typingPreview
           : undefined,
+      recentReactions: this.pruneReactions(room, Date.now()),
       myAcceptedAnswers: me?.myAcceptedInPrompt ?? [],
       myJokers: me?.jokers ?? [],
       gameWinner,

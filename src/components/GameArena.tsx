@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Award,
   Check,
   Clock,
   Copy,
@@ -8,6 +9,7 @@ import {
   Flame,
   Forward,
   Heart,
+  HeartCrack,
   Link2,
   Loader2,
   LogOut,
@@ -29,33 +31,53 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  AVATAR_IDS,
   JOKER_CATALOG,
   MAX_JOKERS_PER_PLAYER,
+  PLAYER_COLORS,
+  REACTION_EMOJIS,
+  type AvatarId,
   type ClientToServerMessage,
   type JokerDefinition,
   type JokerType,
   type PlayerInfo,
   type PlayerJoker,
   type RarityTier,
+  type ReactionEmoji,
+  type ReactionEvent,
   type RoomSettings,
   type RoomStatePayload,
   type TypingPreviewState,
   type WordValidationResult,
 } from '../shared/types.ts';
 import { soundFX } from '../utils/sound.ts';
+import { ConfettiBurst } from './ConfettiBurst.tsx';
 import { DepthVisualizer } from './DepthVisualizer.tsx';
 import { LobbySettingsPanel } from './LobbySettingsPanel.tsx';
+import { AVATAR_ICON_MAP, AVATAR_LABELS, PlayerAvatar } from './PlayerAvatar.tsx';
 
 const MAX_PLAYER_LIVES = 6;
+const REACTION_COOLDOWN_MS = 900;
+
+interface ScorePopupState {
+  id: number;
+  text: string;
+  tier: RarityTier;
+  isKrillion: boolean;
+}
 
 interface GameArenaProps {
   room: RoomStatePayload;
   transport: 'detecting' | 'ws' | 'http';
   liveTypingPreview: TypingPreviewState | null;
+  reactions: ReactionEvent[];
+  playerColor: string;
+  playerAvatar: AvatarId | '';
   serverOffsetMs: number;
   lastWordFeedback: WordValidationResult | null;
   onSendMessage: (msg: ClientToServerMessage) => boolean;
   onUpdateName: (name: string) => void;
+  onUpdateProfile: (patch: { color?: string; avatar?: AvatarId }) => void;
   onLeaveRoom: () => void;
   onNotify: (msg: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -143,10 +165,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
   room,
   transport,
   liveTypingPreview,
+  reactions,
+  playerColor,
+  playerAvatar,
   serverOffsetMs,
   lastWordFeedback,
   onSendMessage,
   onUpdateName,
+  onUpdateProfile,
   onLeaveRoom,
   onNotify,
 }) => {
@@ -167,10 +193,18 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [selectedDoubleTurnJokerId, setSelectedDoubleTurnJokerId] = useState<string | null>(null);
   const [pendingWord, setPendingWord] = useState<string | null>(null);
   const [localRejection, setLocalRejection] = useState<string | null>(null);
+  const [scorePopup, setScorePopup] = useState<ScorePopupState | null>(null);
+  const [heartBreakId, setHeartBreakId] = useState<number | null>(null);
+  const [krillionBurstKey, setKrillionBurstKey] = useState<number | null>(null);
+  const [victoryBurstKey, setVictoryBurstKey] = useState<number | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
   const pendingWordTimerRef = useRef<number | null>(null);
+  const scorePopupTimerRef = useRef<number | null>(null);
+  const heartBreakTimerRef = useRef<number | null>(null);
+  const lastReactionSentAtRef = useRef<number>(0);
+  const prevPhaseForBurstRef = useRef<string>(room.phase);
   const lastTickSecRef = useRef<number | null>(null);
   const prevTurnNumberRef = useRef<number>(0);
   const prevEventIdRef = useRef<number>(0);
@@ -269,17 +303,46 @@ export const GameArena: React.FC<GameArenaProps> = ({
     return () => {
       if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
       if (pendingWordTimerRef.current !== null) window.clearTimeout(pendingWordTimerRef.current);
+      if (scorePopupTimerRef.current !== null) window.clearTimeout(scorePopupTimerRef.current);
+      if (heartBreakTimerRef.current !== null) window.clearTimeout(heartBreakTimerRef.current);
       cancelTypingThrottle();
     };
   }, []);
 
-  // Sound effects on turn events (life lost + joker used)
+  // Victory confetti burst when entering GAME_OVER
+  useEffect(() => {
+    const prev = prevPhaseForBurstRef.current;
+    prevPhaseForBurstRef.current = room.phase;
+    if (room.phase === 'GAME_OVER' && prev !== 'GAME_OVER') {
+      setVictoryBurstKey((n) => (n ?? 0) + 1);
+    }
+  }, [room.phase]);
+
+  // Sound + visual feedback on turn events (accepted popup, krillion confetti, life lost, joker)
   useEffect(() => {
     const ev = room.lastTurnEvent;
     if (!ev || ev.id === prevEventIdRef.current) return;
     prevEventIdRef.current = ev.id;
-    if (ev.type === 'life_lost' || ev.type === 'eliminated') {
+    if (ev.type === 'accepted') {
+      const meters = (ev.points ?? 0) * 10;
+      const tier = ev.tier ?? 'schwarm';
+      const isKrillion = tier === 'krillion';
+      setScorePopup({
+        id: ev.id,
+        text: `+${meters.toLocaleString('de-DE')} m${ev.wasDoubled ? ' · 2×' : ''}`,
+        tier,
+        isKrillion,
+      });
+      if (scorePopupTimerRef.current !== null) window.clearTimeout(scorePopupTimerRef.current);
+      scorePopupTimerRef.current = window.setTimeout(() => setScorePopup(null), 1850);
+      if (isKrillion) {
+        setKrillionBurstKey(ev.id);
+      }
+    } else if (ev.type === 'life_lost' || ev.type === 'eliminated') {
       soundFX.playLifeLost();
+      setHeartBreakId(ev.id);
+      if (heartBreakTimerRef.current !== null) window.clearTimeout(heartBreakTimerRef.current);
+      heartBreakTimerRef.current = window.setTimeout(() => setHeartBreakId(null), 1200);
     } else if (ev.type === 'joker_used') {
       soundFX.playJokerUse();
     }
@@ -549,7 +612,24 @@ export const GameArena: React.FC<GameArenaProps> = ({
     const clean = nameEdit.trim();
     if (!clean) return;
     onUpdateName(clean);
-    onSendMessage({ type: 'update_name', name: clean });
+    onSendMessage({ type: 'update_profile', name: clean });
+  };
+
+  const handleSelectColor = (color: string) => {
+    onUpdateProfile({ color });
+    onSendMessage({ type: 'update_profile', color });
+  };
+
+  const handleSelectAvatar = (avatar: AvatarId) => {
+    onUpdateProfile({ avatar });
+    onSendMessage({ type: 'update_profile', avatar });
+  };
+
+  const handleSendReaction = (emoji: ReactionEmoji) => {
+    const now = Date.now();
+    if (now - lastReactionSentAtRef.current < REACTION_COOLDOWN_MS) return;
+    lastReactionSentAtRef.current = now;
+    onSendMessage({ type: 'send_reaction', emoji });
   };
 
   const handleUpdateSettings = (patch: Partial<RoomSettings>) => {
@@ -691,11 +771,80 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 />
                 <button
                   type="submit"
-                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0"
                 >
                   OK
                 </button>
               </form>
+
+              {/* Compact 1-click Avatar & Color Picker */}
+              <div className="rounded-xl bg-[#070B18] border border-slate-800/90 p-3 flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-400">Dein Profil</span>
+                  <PlayerAvatar
+                    name={me?.name || nameEdit || 'Du'}
+                    color={me?.color || playerColor || '#00F5D4'}
+                    avatar={me?.avatar || playerAvatar || AVATAR_IDS[0]}
+                    size="sm"
+                    glow
+                  />
+                </div>
+                <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Avatar wählen">
+                  {AVATAR_IDS.map((avatarId) => {
+                    const Icon = AVATAR_ICON_MAP[avatarId];
+                    const activeColor = me?.color || playerColor || '#00F5D4';
+                    const isSelected = (me?.avatar || playerAvatar || AVATAR_IDS[0]) === avatarId;
+                    return (
+                      <button
+                        key={avatarId}
+                        type="button"
+                        title={AVATAR_LABELS[avatarId]}
+                        aria-label={`Avatar: ${AVATAR_LABELS[avatarId]}`}
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectAvatar(avatarId)}
+                        className={`h-10 rounded-lg border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4] ${
+                          isSelected
+                            ? 'bg-slate-900'
+                            : 'bg-[#0B1022] border-slate-800 text-slate-400 hover:text-slate-100 hover:border-slate-700'
+                        }`}
+                        style={
+                          isSelected
+                            ? {
+                                borderColor: activeColor,
+                                color: activeColor,
+                                backgroundColor: `${activeColor}1a`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <Icon className="w-4 h-4" />
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Farbe wählen">
+                  {PLAYER_COLORS.map((hex) => {
+                    const isSelected = (me?.color || playerColor) === hex;
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        aria-label={`Farbe ${hex}`}
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectColor(hex)}
+                        className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-200 ${
+                          isSelected ? 'scale-110 ring-2 ring-slate-100 ring-offset-1 ring-offset-[#070B18]' : 'hover:scale-105'
+                        }`}
+                      >
+                        <span
+                          className="w-5 h-5 rounded-full"
+                          style={{ backgroundColor: hex }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
                 <AnimatePresence>
@@ -709,12 +858,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#070B18] border border-slate-800/90"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="w-3 h-3 rounded-full shrink-0"
-                          style={{
-                            backgroundColor: p.color,
-                            boxShadow: `0 0 10px ${p.color}`,
-                          }}
+                        <PlayerAvatar
+                          name={p.name}
+                          color={p.color}
+                          avatar={p.avatar}
+                          size="sm"
+                          glow={p.isHost || p.isReady}
                         />
                         <span className="text-sm font-semibold text-slate-100 truncate">
                           {p.name}
@@ -830,15 +979,98 @@ export const GameArena: React.FC<GameArenaProps> = ({
   // ========================== GAME OVER VIEW ==========================
   if (room.phase === 'GAME_OVER') {
     const winner = room.gameWinner ?? sortedPlayers[0];
+
+    const awards: Array<{
+      id: string;
+      title: string;
+      player: PlayerInfo;
+      detail: string;
+      accentClass: string;
+      icon: React.ReactNode;
+    }> = [];
+
+    const bestWordPlayer = room.players
+      .filter((p) => p.bestSingleWord && p.bestSingleWord.points > 0)
+      .sort((a, b) => (b.bestSingleWord?.points ?? 0) - (a.bestSingleWord?.points ?? 0))[0];
+    if (bestWordPlayer?.bestSingleWord) {
+      awards.push({
+        id: 'deepest',
+        title: 'Tiefster Fund',
+        player: bestWordPlayer,
+        detail: `${bestWordPlayer.bestSingleWord.word} · +${(bestWordPlayer.bestSingleWord.points * 10).toLocaleString('de-DE')} m`,
+        accentClass: 'text-amber-300',
+        icon: <Award className="w-4 h-4 text-amber-300 shrink-0" />,
+      });
+    }
+
+    const bestStreakPlayer = room.players
+      .filter((p) => (p.bestStreak ?? p.streak) >= 2)
+      .sort((a, b) => (b.bestStreak ?? b.streak) - (a.bestStreak ?? a.streak))[0];
+    if (bestStreakPlayer) {
+      const streakVal = bestStreakPlayer.bestStreak ?? bestStreakPlayer.streak;
+      awards.push({
+        id: 'streak',
+        title: 'Unaufhaltsam',
+        player: bestStreakPlayer,
+        detail: `${streakVal}× Treffer in Folge`,
+        accentClass: 'text-[#00F5D4]',
+        icon: <Flame className="w-4 h-4 text-[#00F5D4] shrink-0" />,
+      });
+    }
+
+    const clutchPlayer = room.players
+      .filter((p) => typeof p.closestSaveMs === 'number' && p.closestSaveMs < 3500)
+      .sort((a, b) => (a.closestSaveMs ?? 99999) - (b.closestSaveMs ?? 99999))[0];
+    if (clutchPlayer && typeof clutchPlayer.closestSaveMs === 'number') {
+      const secText = Math.max(0.1, clutchPlayer.closestSaveMs / 1000)
+        .toFixed(1)
+        .replace('.', ',');
+      awards.push({
+        id: 'clutch',
+        title: 'Nerven aus Stahl',
+        player: clutchPlayer,
+        detail: `${secText} s vor Ablauf`,
+        accentClass: 'text-[#FF2A85]',
+        icon: <Timer className="w-4 h-4 text-[#FF2A85] shrink-0" />,
+      });
+    }
+
+    const jokerPlayer = room.players
+      .filter((p) => (p.jokersUsedCount ?? 0) >= 1)
+      .sort((a, b) => (b.jokersUsedCount ?? 0) - (a.jokersUsedCount ?? 0))[0];
+    if (jokerPlayer) {
+      const count = jokerPlayer.jokersUsedCount ?? 0;
+      awards.push({
+        id: 'tactician',
+        title: 'Taktiker',
+        player: jokerPlayer,
+        detail: `${count} Joker eingesetzt`,
+        accentClass: 'text-violet-300',
+        icon: <Sparkles className="w-4 h-4 text-violet-300 shrink-0" />,
+      });
+    }
+
     return (
       <div className="max-w-4xl mx-auto w-full flex flex-col gap-6">
+        <ConfettiBurst triggerKey={victoryBurstKey} variant="victory" />
         <motion.div
           initial={{ opacity: 0, scale: 0.94 }}
           animate={{ opacity: 1, scale: 1 }}
           className="bg-[#0B1022]/95 border border-[#00F5D4]/30 neon-card-cyan rounded-2xl p-8 flex flex-col items-center text-center gap-4"
         >
-          <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center">
-            <Trophy className="w-8 h-8 text-amber-300" />
+          <div className="flex items-center justify-center gap-3">
+            {winner && (
+              <PlayerAvatar
+                name={winner.name}
+                color={winner.color}
+                avatar={winner.avatar}
+                size="lg"
+                glow
+              />
+            )}
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center">
+              <Trophy className="w-6 h-6 text-amber-300" />
+            </div>
           </div>
           <div>
             <span className="text-xs font-semibold text-[#00F5D4]">
@@ -887,6 +1119,40 @@ export const GameArena: React.FC<GameArenaProps> = ({
           </div>
         </motion.div>
 
+        {awards.length > 0 && (
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 ${
+              awards.length >= 4 ? 'lg:grid-cols-4' : awards.length === 3 ? 'lg:grid-cols-3' : ''
+            } gap-3`}
+          >
+            {awards.map((award) => (
+              <div
+                key={award.id}
+                className="bg-[#0B1022]/90 border border-slate-800 rounded-2xl p-4 flex flex-col gap-2"
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
+                  {award.icon}
+                  <span>{award.title}</span>
+                </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <PlayerAvatar
+                    name={award.player.name}
+                    color={award.player.color}
+                    avatar={award.player.avatar}
+                    size="sm"
+                  />
+                  <span className="text-sm font-bold text-slate-100 truncate">
+                    {award.player.name}
+                  </span>
+                </div>
+                <span className={`text-xs font-mono tabular-nums truncate ${award.accentClass}`}>
+                  {award.detail}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
         <DepthVisualizer
           players={room.players}
           myPlayerId={room.myPlayerId}
@@ -911,10 +1177,13 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 <tr key={p.id}>
                   <td className="py-3 pr-3 font-mono tabular-nums text-slate-400">{idx + 1}</td>
                   <td className="py-3 pr-3 font-semibold text-slate-100">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: p.color }}
+                    <div className="flex items-center gap-2.5">
+                      <PlayerAvatar
+                        name={p.name}
+                        color={p.color}
+                        avatar={p.avatar}
+                        size="sm"
+                        glow={idx === 0}
                       />
                       <span>{p.name}</span>
                       {idx === 0 && <Crown className="w-3.5 h-3.5 text-amber-400" />}
@@ -973,7 +1242,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
       : '';
 
   return (
-    <div className="max-w-6xl mx-auto w-full flex flex-col gap-4 sm:gap-5">
+    <div className="max-w-6xl mx-auto w-full flex flex-col gap-3.5 sm:gap-5">
+      <ConfettiBurst triggerKey={krillionBurstKey} variant="krillion" />
       {/* Compact Arcade HUD */}
       <div className="bg-[#0B1022]/90 border border-slate-800/90 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-semibold">
@@ -1105,12 +1375,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: p.color,
-                      boxShadow: isTurn ? `0 0 12px ${p.color}` : 'none',
-                    }}
+                  <PlayerAvatar
+                    name={p.name}
+                    color={p.color}
+                    avatar={p.avatar}
+                    size="sm"
+                    glow={isTurn}
                   />
                   <span className="text-sm font-bold text-slate-100 truncate">
                     {p.name}
@@ -1247,7 +1517,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
         room.currentPrompt && (
           <motion.div
             layout
-            className={`relative rounded-3xl p-5 sm:p-8 flex flex-col gap-5 overflow-hidden border transition-colors ${
+            className={`relative rounded-3xl p-4 sm:p-8 flex flex-col gap-3.5 sm:gap-5 overflow-hidden border transition-colors ${
               isFinalCheck
                 ? 'bg-gradient-to-b from-[#17110C] to-[#0B1022] border-amber-400/60 shadow-[0_0_40px_rgba(255,183,3,0.14)]'
                 : isMyTurn
@@ -1255,6 +1525,69 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   : 'bg-[#0B1022]/95 border-slate-800'
             }`}
           >
+            {/* Floating rising score popup */}
+            {scorePopup && (
+              <div
+                key={scorePopup.id}
+                aria-hidden="true"
+                className="pointer-events-none absolute top-4 right-24 sm:top-6 sm:right-28 z-20 flex flex-col items-end animate-score-float"
+              >
+                {scorePopup.isKrillion && (
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                    Krillion!
+                  </span>
+                )}
+                <span
+                  className={`text-lg sm:text-2xl font-display font-extrabold font-mono tabular-nums ${getTierColor(scorePopup.tier)}`}
+                >
+                  {scorePopup.text}
+                </span>
+              </div>
+            )}
+
+            {/* Heart-break visual pulse on life loss */}
+            {heartBreakId !== null && (
+              <div
+                key={heartBreakId}
+                aria-hidden="true"
+                className="pointer-events-none absolute top-5 right-24 sm:top-7 sm:right-28 z-20 text-[#FF2A85] animate-heart-break"
+              >
+                <HeartCrack className="w-8 h-8 sm:w-9 sm:h-9" />
+              </div>
+            )}
+
+            {/* Floating live emoji reactions */}
+            {reactions.length > 0 && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+              >
+                {reactions.map((rx, idx) => {
+                  const rightOffset = 14 + ((idx * 37) % 120);
+                  const drift = (idx % 2 === 0 ? 1 : -1) * (8 + ((idx * 7) % 16));
+                  return (
+                    <div
+                      key={rx.id}
+                      className="absolute bottom-6 inline-flex items-center gap-1.5 rounded-full bg-[#070B18]/85 border border-slate-700/80 px-2.5 py-1 shadow-lg animate-reaction-float"
+                      style={
+                        {
+                          right: `${rightOffset}px`,
+                          '--rx-drift': `${drift}px`,
+                        } as React.CSSProperties
+                      }
+                    >
+                      <span className="text-lg leading-none">{rx.emoji}</span>
+                      <span
+                        className="text-[11px] font-semibold max-w-[84px] truncate"
+                        style={{ color: rx.playerColor }}
+                      >
+                        {rx.playerName}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {/* Final-Check ("Nachziehen") Urgent Banner */}
             <AnimatePresence>
               {isFinalCheck && (
@@ -1444,8 +1777,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 onSubmit={handleSubmitWord}
                 className="flex flex-col gap-3"
               >
-                {/* Live Glowing Arcade Letter Tiles */}
-                <div className="min-h-[46px] rounded-2xl bg-[#070B18]/90 border border-slate-800/90 px-3.5 py-2 flex items-center justify-between gap-3">
+                {/* Live Glowing Arcade Letter Tiles (hidden on compact mobile viewports) */}
+                <div className="hidden sm:flex min-h-[46px] rounded-2xl bg-[#070B18]/90 border border-slate-800/90 px-3.5 py-2 items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {typedChars.length === 0 ? (
                       <span className="text-xs text-slate-500">
@@ -1580,9 +1913,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3 px-0.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: activePlayer?.color || '#FF2A85' }}
+                    <PlayerAvatar
+                      name={activePlayer?.name || '?'}
+                      color={activePlayer?.color || '#FF2A85'}
+                      avatar={activePlayer?.avatar}
+                      size="xs"
                     />
                     <span>
                       {activePlayer
@@ -1600,16 +1935,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 </div>
 
                 <div className="flex items-end gap-2 sm:gap-3.5">
-                  <div
-                    className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-[#0E172E] border-2 flex items-center justify-center font-display font-extrabold text-base sm:text-lg text-slate-50 shrink-0"
-                    style={{
-                      borderColor: activePlayer?.color || '#FF2A85',
-                      boxShadow: `0 0 18px -4px ${activePlayer?.color || '#FF2A85'}80`,
-                    }}
-                    aria-hidden="true"
-                  >
-                    {(activePlayer?.name || '?').slice(0, 1).toUpperCase()}
-                  </div>
+                  <PlayerAvatar
+                    name={activePlayer?.name || '?'}
+                    color={activePlayer?.color || '#FF2A85'}
+                    avatar={activePlayer?.avatar}
+                    size="lg"
+                    glow
+                    className="border-2"
+                  />
 
                   <div className="flex items-end gap-1 sm:gap-1.5 pb-1.5 shrink-0" aria-hidden="true">
                     <span className="w-2 h-2 rounded-full bg-[#101A33] border border-slate-500/80 animate-thought-bob" />
@@ -1645,6 +1978,22 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       </p>
                     )}
                   </div>
+                </div>
+
+                {/* Live emoji reaction strip while watching another player */}
+                <div className="flex items-center gap-1.5 pt-0.5" role="group" aria-label="Reaktion senden">
+                  <span className="text-[11px] text-slate-500 mr-1 hidden sm:inline">Reaktion:</span>
+                  {REACTION_EMOJIS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      aria-label={`Reaktion senden: ${emoji}`}
+                      onClick={() => handleSendReaction(emoji)}
+                      className="min-w-[44px] min-h-[44px] rounded-xl bg-[#070B18] border border-slate-800 hover:border-slate-600 hover:bg-slate-900 active:scale-95 text-lg flex items-center justify-center transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4]"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
                 </div>
               </div>
             )}

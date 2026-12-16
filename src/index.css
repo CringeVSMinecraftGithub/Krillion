@@ -113,12 +113,124 @@
   animation: cursor-blink 0.9s steps(1, end) infinite;
 }
 
+@keyframes ocean-mote-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 0.16;
+  }
+  50% {
+    transform: translate3d(12px, -28px, 0) scale(1.2);
+    opacity: 0.45;
+  }
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translate3d(0, -16px, 0) rotate(0deg);
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--cf-tx, 0px), var(--cf-ty, 280px), 0) rotate(var(--cf-rot, 360deg));
+    opacity: 0;
+  }
+}
+
+@keyframes score-float-up {
+  0% {
+    transform: translate3d(0, 8px, 0) scale(0.85);
+    opacity: 0;
+  }
+  18% {
+    transform: translate3d(0, -4px, 0) scale(1.06);
+    opacity: 1;
+  }
+  75% {
+    transform: translate3d(0, -28px, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -46px, 0) scale(0.94);
+    opacity: 0;
+  }
+}
+
+@keyframes reaction-float-up {
+  0% {
+    transform: translate3d(0, 14px, 0) scale(0.6);
+    opacity: 0;
+  }
+  15% {
+    transform: translate3d(0, -4px, 0) scale(1.08);
+    opacity: 1;
+  }
+  78% {
+    transform: translate3d(var(--rx-drift, 8px), -84px, 0) scale(1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(var(--rx-drift, 8px), -122px, 0) scale(0.88);
+    opacity: 0;
+  }
+}
+
+@keyframes heart-break-pop {
+  0% {
+    transform: scale(0.6) rotate(-10deg);
+    opacity: 0;
+  }
+  25% {
+    transform: scale(1.22) rotate(6deg);
+    opacity: 1;
+  }
+  65% {
+    transform: scale(1) rotate(-2deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(0.85) translateY(10px);
+    opacity: 0;
+  }
+}
+
+.animate-ocean-mote {
+  animation: ocean-mote-drift 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-confetti-fall {
+  animation: confetti-fall 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-score-float {
+  animation: score-float-up 1.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-reaction-float {
+  animation: reaction-float-up 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-heart-break {
+  animation: heart-break-pop 1.15s ease-out forwards;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-turn-glow,
   .animate-thought-bob,
   .animate-thought-bob-delayed-1,
   .animate-thought-bob-delayed-2,
-  .animate-cursor-blink {
+  .animate-cursor-blink,
+  .animate-ocean-mote,
+  .animate-confetti-fall,
+  .animate-score-float,
+  .animate-reaction-float,
+  .animate-heart-break {
     animation: none;
   }
 }

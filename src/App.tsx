@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
@@ -11,31 +11,56 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import { GameArena } from './components/GameArena.tsx';
-import {
-  LeaderboardView,
-  PublicRoomsView,
-  RulesView,
-  SpellcheckLabView,
-} from './components/PublicRoomsAndStats.tsx';
+import backdropImg from './assets/images/abyss_ocean_backdrop_1797245063867.jpg';
+import emblemImg from './assets/images/krill_diver_emblem_1797245067554.jpg';
+import { OceanAtmosphere } from './components/OceanAtmosphere.tsx';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { useGameSocket } from './hooks/useGameSocket.ts';
 import { soundFX } from './utils/sound.ts';
 
+const GameArena = lazy(() =>
+  import('./components/GameArena.tsx').then((m) => ({ default: m.GameArena }))
+);
+const PublicRoomsView = lazy(() =>
+  import('./components/PublicRoomsAndStats.tsx').then((m) => ({ default: m.PublicRoomsView }))
+);
+const LeaderboardView = lazy(() =>
+  import('./components/PublicRoomsAndStats.tsx').then((m) => ({ default: m.LeaderboardView }))
+);
+const SpellcheckLabView = lazy(() =>
+  import('./components/PublicRoomsAndStats.tsx').then((m) => ({ default: m.SpellcheckLabView }))
+);
+const RulesView = lazy(() =>
+  import('./components/PublicRoomsAndStats.tsx').then((m) => ({ default: m.RulesView }))
+);
+
 type ActiveTab = 'play' | 'public' | 'leaderboard' | 'spellcheck' | 'rules';
 
-const BACKDROP_URL = '/src/assets/images/abyss_ocean_backdrop_1797245063867.jpg';
-const EMBLEM_URL = '/src/assets/images/krill_diver_emblem_1797245067554.jpg';
+const MUTED_STORAGE_KEY = 'krilltiefe_muted';
+
+function getInitialMuted(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(MUTED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 export default function App() {
   const {
     playerToken,
     playerName,
     setPlayerName,
+    playerColor,
+    playerAvatar,
+    setPlayerProfile,
     transport,
     connected,
     reconnecting,
     roomState,
     liveTypingPreview,
+    reactions,
     lastWordFeedback,
     toasts,
     serverOffsetMs,
@@ -50,11 +75,19 @@ export default function App() {
   const [nameInput, setNameInput] = useState(playerName || '');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [createPrivate, setCreatePrivate] = useState(true);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => {
+    const initial = getInitialMuted();
+    soundFX.muted = initial;
+    return initial;
+  });
   const [emblemBroken, setEmblemBroken] = useState(false);
   const [backdropBroken, setBackdropBroken] = useState(false);
   const [inviteHandled, setInviteHandled] = useState(false);
   const invitePrefilledRef = useRef(false);
+
+  useEffect(() => {
+    soundFX.muted = muted;
+  }, [muted]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -77,6 +110,9 @@ export default function App() {
     const next = !muted;
     setMuted(next);
     soundFX.muted = next;
+    try {
+      window.localStorage.setItem(MUTED_STORAGE_KEY, next ? '1' : '0');
+    } catch {}
   };
 
   const handleCreateRoom = (e?: React.FormEvent) => {
@@ -101,8 +137,14 @@ export default function App() {
     setTab('play');
   };
 
+  const leadDepth = roomState
+    ? roomState.players.reduce((max, p) => Math.max(max, p.depthMeters), 0)
+    : 0;
+  const targetDepth = roomState?.settings.targetDepthMeters ?? 20000;
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#050814] text-slate-100">
+    <div className="relative min-h-screen flex flex-col bg-transparent text-slate-100">
+      <OceanAtmosphere depthMeters={leadDepth} targetDepthMeters={targetDepth} />
       {/* Clean 3-Zone Top Bar */}
       <header className="border-b border-slate-800/80 bg-[#050814]/90 sticky top-0 z-40 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
@@ -221,30 +263,74 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-1 px-4 sm:px-6 py-6 sm:py-8">
+      <main className="flex-1 px-4 sm:px-6 py-5 sm:py-8">
         {roomState ? (
-          <GameArena
-            room={roomState}
-            transport={transport}
-            liveTypingPreview={liveTypingPreview}
-            serverOffsetMs={serverOffsetMs}
-            lastWordFeedback={lastWordFeedback}
-            onSendMessage={sendMessage}
-            onUpdateName={setPlayerName}
-            onLeaveRoom={leaveRoom}
-            onNotify={pushToast}
-          />
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
+                Arena wird geladen...
+              </div>
+            }
+          >
+            <GameArena
+              room={roomState}
+              transport={transport}
+              liveTypingPreview={liveTypingPreview}
+              reactions={reactions}
+              playerColor={playerColor}
+              playerAvatar={playerAvatar}
+              serverOffsetMs={serverOffsetMs}
+              lastWordFeedback={lastWordFeedback}
+              onSendMessage={sendMessage}
+              onUpdateName={setPlayerName}
+              onUpdateProfile={setPlayerProfile}
+              onLeaveRoom={leaveRoom}
+              onNotify={pushToast}
+            />
+          </Suspense>
         ) : tab === 'public' ? (
-          <PublicRoomsView
-            playerName={nameInput || playerName}
-            onJoinRoom={handleJoinFromPublic}
-          />
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
+                Räume werden geladen...
+              </div>
+            }
+          >
+            <PublicRoomsView
+              playerName={nameInput || playerName}
+              onJoinRoom={handleJoinFromPublic}
+            />
+          </Suspense>
         ) : tab === 'leaderboard' ? (
-          <LeaderboardView playerToken={playerToken} />
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
+                Rekorde werden geladen...
+              </div>
+            }
+          >
+            <LeaderboardView playerToken={playerToken} />
+          </Suspense>
         ) : tab === 'spellcheck' ? (
-          <SpellcheckLabView />
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
+                Wörtertest wird geladen...
+              </div>
+            }
+          >
+            <SpellcheckLabView />
+          </Suspense>
         ) : tab === 'rules' ? (
-          <RulesView />
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
+                Regeln werden geladen...
+              </div>
+            }
+          >
+            <RulesView />
+          </Suspense>
         ) : (
           <div className="max-w-5xl mx-auto w-full flex flex-col gap-7">
             {/* Compact Neon Hero Arena */}
@@ -256,7 +342,7 @@ export default function App() {
             >
               {!backdropBroken && (
                 <img
-                  src={BACKDROP_URL}
+                  src={backdropImg}
                   alt="Tiefsee"
                   referrerPolicy="no-referrer"
                   onError={() => setBackdropBroken(true)}
@@ -273,7 +359,7 @@ export default function App() {
                   >
                     {!emblemBroken ? (
                       <img
-                        src={EMBLEM_URL}
+                        src={emblemImg}
                         alt="KrillTiefe"
                         referrerPolicy="no-referrer"
                         onError={() => setEmblemBroken(true)}
@@ -433,9 +519,13 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            <PWAInstallButton />
           </div>
         )}
       </main>
+
+      <OfflineIndicator />
     </div>
   );
 }

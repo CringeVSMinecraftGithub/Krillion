@@ -247,10 +247,55 @@ export interface WordValidationResult {
 
 export type PlayerRoundStatus = 'wartend' | 'aktiv' | 'fertig' | 'ausgeschieden';
 
+export const PLAYER_COLORS = [
+  '#00F5D4', // Neon Cyan/Teal
+  '#FF2A85', // Neon Magenta
+  '#FFB703', // Neon Amber
+  '#38BDF8', // Electric Sky
+  '#A78BFA', // Neon Violet
+  '#34D399', // Neon Emerald
+  '#FB7185', // Coral Pink
+  '#60A5FA', // Cobalt Blue
+  '#FACC15', // Electric Yellow
+  '#E879F9', // Orchid
+  '#4ADE80', // Lime
+  '#F97316', // Bright Orange
+] as const;
+
+export const AVATAR_IDS = [
+  'fish',
+  'shell',
+  'turtle',
+  'anchor',
+  'compass',
+  'waves',
+  'sparkles',
+  'flame',
+  'ghost',
+  'cat',
+  'bird',
+  'bug',
+] as const;
+
+export type AvatarId = (typeof AVATAR_IDS)[number];
+
+export const REACTION_EMOJIS = ['😂', '🔥', '😱', '👏', '💀'] as const;
+export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
+
+export interface ReactionEvent {
+  id: string;
+  playerId: string;
+  playerName: string;
+  playerColor: string;
+  emoji: ReactionEmoji;
+  createdAt: number;
+}
+
 export interface PlayerInfo {
   id: string;
   name: string;
   color: string;
+  avatar?: AvatarId;
   isHost: boolean;
   connected: boolean;
   isReady: boolean;
@@ -279,6 +324,9 @@ export interface PlayerInfo {
   isSafeThisRound: boolean;
   extraTurnsOwed: number;
   doublePointsActive: boolean;
+  bestStreak?: number;
+  jokersUsedCount?: number;
+  closestSaveMs?: number;
 }
 
 export interface RoundPromptPublic {
@@ -385,6 +433,7 @@ export interface RoomStatePayload {
   usedWordsInRound: TurnWordEntry[];
   lastTurnEvent?: TurnEventNotice;
   typingPreview?: TypingPreviewState;
+  recentReactions?: ReactionEvent[];
   myAcceptedAnswers: MyRoundSubmission[];
   myJokers: PlayerJoker[];
   lastRoundSummary?: RoundSummaryPayload;
@@ -441,10 +490,25 @@ export interface SavedPresetRecord {
 }
 
 export type ClientToServerMessage =
-  | { type: 'create_room'; playerName: string; playerToken: string; settings?: Partial<RoomSettings> }
-  | { type: 'join_room'; roomCode: string; playerName: string; playerToken: string }
+  | {
+      type: 'create_room';
+      playerName: string;
+      playerToken: string;
+      settings?: Partial<RoomSettings>;
+      color?: string;
+      avatar?: string;
+    }
+  | {
+      type: 'join_room';
+      roomCode: string;
+      playerName: string;
+      playerToken: string;
+      color?: string;
+      avatar?: string;
+    }
   | { type: 'leave_room' }
   | { type: 'update_name'; name: string }
+  | { type: 'update_profile'; name?: string; color?: string; avatar?: string }
   | { type: 'toggle_ready' }
   | { type: 'update_settings'; settings: Partial<RoomSettings> }
   | { type: 'start_game' }
@@ -456,6 +520,7 @@ export type ClientToServerMessage =
   | { type: 'kick_player'; targetPlayerId: string }
   | { type: 'submit_word'; word: string }
   | { type: 'typing_preview'; text: string }
+  | { type: 'send_reaction'; emoji: string }
   | { type: 'use_joker'; jokerId: string; targetPlayerId?: string }
   | { type: 'sync_state' }
   | { type: 'ping'; ts: number };
@@ -463,6 +528,7 @@ export type ClientToServerMessage =
 export type ServerToClientMessage =
   | { type: 'room_state'; state: RoomStatePayload }
   | { type: 'typing_preview'; preview: TypingPreviewState }
+  | { type: 'reaction'; reaction: ReactionEvent }
   | { type: 'word_feedback'; result: WordValidationResult }
   | { type: 'player_event'; message: string; kind: 'info' | 'success' | 'warning' | 'error' }
   | { type: 'error'; message: string }

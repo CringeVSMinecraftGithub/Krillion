@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type {
@@ -247,6 +248,12 @@ async function getSqliteDb(): Promise<SqliteDb | null> {
             state_json TEXT NOT NULL,
             version INTEGER NOT NULL DEFAULT 1,
             updated_at INTEGER NOT NULL
+          );
+
+          CREATE TABLE IF NOT EXISTS semantic_cache (
+            cache_key TEXT PRIMARY KEY,
+            value_json TEXT NOT NULL,
+            expires_at INTEGER NOT NULL
           );
         `);
         // Safe migration for pre-existing rooms table without version column
@@ -546,6 +553,85 @@ export async function listStoredRoomCodes(): Promise<string[]> {
 
   const store = loadFallbackStore();
   return Object.keys(store.rooms);
+}
+
+// ==================== PERSISTENT SEMANTIC VERIFICATION CACHE ====================
+const DEFAULT_SEMANTIC_CACHE_TTL_SEC = 60 * 60 * 24 * 30; // 30 days
+let semanticCacheWriteCount = 0;
+
+function hashSemanticCacheKey(cacheKey: string): string {
+  const digest = crypto.createHash('sha256').update(cacheKey).digest('hex').slice(0, 32);
+  return `kt:semcache:${digest}`;
+}
+
+export async function getSemanticCacheAsync(cacheKey: string): Promise<string | null> {
+  try {
+    const storageKey = hashSemanticCacheKey(cacheKey);
+
+    if (getKvRestConfig()) {
+      const raw = await kvRestCommand<string>(['GET', storageKey]);
+      return typeof raw === 'string' && raw.length > 0 ? raw : null;
+    }
+
+    if (getRedisUrl()) {
+      const raw = await runRedis((client) => client.get(storageKey));
+      return typeof raw === 'string' && raw.length > 0 ? raw : null;
+    }
+
+    const db = await getSqliteDb();
+    if (db) {
+      const row = db
+        .prepare('SELECT value_json, expires_at FROM semantic_cache WHERE cache_key = ?')
+        .get(storageKey) as { value_json?: string; expires_at?: number } | undefined;
+      if (!row?.value_json) return null;
+      if (Number(row.expires_at ?? 0) <= Date.now()) {
+        db.prepare('DELETE FROM semantic_cache WHERE cache_key = ?').run(storageKey);
+        return null;
+      }
+      return String(row.value_json);
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setSemanticCacheAsync(
+  cacheKey: string,
+  valueJson: string,
+  ttlSec = DEFAULT_SEMANTIC_CACHE_TTL_SEC
+): Promise<void> {
+  try {
+    const safeTtl = Math.max(60, Math.min(365 * 86400, Math.floor(ttlSec)));
+    const storageKey = hashSemanticCacheKey(cacheKey);
+
+    if (getKvRestConfig()) {
+      await kvRestCommand(['SET', storageKey, valueJson, 'EX', safeTtl]);
+      return;
+    }
+
+    if (getRedisUrl()) {
+      await runRedis((client) => client.set(storageKey, valueJson, 'EX', safeTtl));
+      return;
+    }
+
+    const db = await getSqliteDb();
+    if (db) {
+      const now = Date.now();
+      db.prepare(
+        `INSERT INTO semantic_cache (cache_key, value_json, expires_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET value_json = excluded.value_json, expires_at = excluded.expires_at`
+      ).run(storageKey, valueJson, now + safeTtl * 1000);
+      semanticCacheWriteCount += 1;
+      if (semanticCacheWriteCount % 200 === 0) {
+        db.prepare('DELETE FROM semantic_cache WHERE expires_at <= ?').run(now);
+      }
+    }
+  } catch {
+    // Persistent cache failures must never affect word verification
+  }
 }
 
 // ==================== STATS, LEADERBOARD, MATCHES & PRESETS ====================

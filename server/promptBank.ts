@@ -23,6 +23,7 @@ import { PROMPTS_LIFE_FUN_B } from './promptsLifeFunB.ts';
 import { PROMPTS_NATURE_GEO, SHARED_WORD_POOLS } from './promptsNatureGeo.ts';
 import { PROMPTS_WORK_WORD } from './promptsWorkWord.ts';
 import type { PromptDefinition } from './promptTypes.ts';
+import { getSemanticCacheAsync, setSemanticCacheAsync } from './storage.ts';
 
 export type { PromptDefinition } from './promptTypes.ts';
 
@@ -230,9 +231,44 @@ interface SemanticDecision {
 }
 
 const GEMINI_TIMEOUT_MS = 2600;
+const PERSISTENT_CACHE_READ_TIMEOUT_MS = 350;
+const PERSISTENT_CACHE_WRITE_TIMEOUT_MS = 180;
+const PERSISTENT_CACHE_TTL_SEC = 60 * 60 * 24 * 30;
+const SEMANTIC_CACHE_VERSION = 'v2';
 const SEMANTIC_CACHE_MAX = 4000;
 const semanticCache = new Map<string, SemanticDecision>();
 const inFlightGemini = new Map<string, Promise<SemanticDecision | null>>();
+
+function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  let handle: ReturnType<typeof setTimeout> | undefined;
+  const timer = new Promise<T>((resolve) => {
+    handle = setTimeout(() => resolve(fallback), timeoutMs);
+  });
+  return Promise.race([promise.catch(() => fallback), timer]).finally(() => {
+    if (handle !== undefined) clearTimeout(handle);
+  });
+}
+
+function parseStoredSemanticDecision(raw: string): SemanticDecision | null {
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    if (typeof obj.fits !== 'boolean') return null;
+    const rarityNum = Number(obj.rarity);
+    if (!Number.isFinite(rarityNum)) return null;
+    return {
+      fits: obj.fits,
+      rarity: Math.min(98, Math.max(8, Math.round(rarityNum))),
+      corrected:
+        typeof obj.corrected === 'string' && obj.corrected.trim()
+          ? normalizeWhitespace(obj.corrected)
+          : undefined,
+      reason: typeof obj.reason === 'string' ? obj.reason.trim() : '',
+    };
+  } catch {
+    return null;
+  }
+}
 
 const SEMANTIC_SYSTEM_INSTRUCTION =
   'Du bist ein strenger, fairer Schiedsrichter für ein deutsches Wortspiel (wie Stadt-Land-Fluss). ' +
@@ -314,8 +350,8 @@ async function evaluateSemanticWithGemini(
   const normKey = looseMatchKey(word) || word.toLowerCase();
   const cacheKey =
     checkMode === 'word_exists'
-      ? `word_exists::${normKey}`
-      : `${prompt.id}::${difficulty === 'schwer' ? 'S' : 'N'}::${normKey}`;
+      ? `${SEMANTIC_CACHE_VERSION}::word_exists::${normKey}`
+      : `${SEMANTIC_CACHE_VERSION}::${prompt.id}::${difficulty === 'schwer' ? 'S' : 'N'}::${normKey}`;
 
   const cached = semanticCache.get(cacheKey);
   if (cached) {
@@ -343,6 +379,19 @@ async function evaluateSemanticWithGemini(
 
     workPromise = (async (): Promise<SemanticDecision | null> => {
       try {
+        const persistedRaw = await raceWithTimeout(
+          getSemanticCacheAsync(cacheKey),
+          PERSISTENT_CACHE_READ_TIMEOUT_MS,
+          null
+        );
+        if (persistedRaw) {
+          const persisted = parseStoredSemanticDecision(persistedRaw);
+          if (persisted) {
+            setCachedDecision(cacheKey, persisted);
+            return persisted;
+          }
+        }
+
         const interaction = await client.interactions.create({
           model: 'gemini-3.5-flash-lite',
           system_instruction: systemInstruction,
@@ -387,6 +436,16 @@ async function evaluateSemanticWithGemini(
         };
 
         setCachedDecision(cacheKey, decision);
+        const persistWrite = setSemanticCacheAsync(
+          cacheKey,
+          JSON.stringify(decision),
+          PERSISTENT_CACHE_TTL_SEC
+        );
+        if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+          await raceWithTimeout(persistWrite, PERSISTENT_CACHE_WRITE_TIMEOUT_MS, undefined);
+        } else {
+          void persistWrite;
+        }
         return decision;
       } catch {
         return null;

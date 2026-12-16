@@ -6,6 +6,7 @@ import path from 'path';
 import { WebSocketServer } from 'ws';
 import { germanDict } from './server/germanDictionary.ts';
 import { ALL_PROMPTS_COUNT, warmupPromptVocabulary } from './server/promptBank.ts';
+import { RATE_LIMIT_ERROR_MESSAGE, checkRateLimit, getClientIp } from './server/rateLimit.ts';
 import { RoomManager } from './server/roomManager.ts';
 import {
   StorageUnavailableError,
@@ -169,7 +170,24 @@ async function bootstrap() {
     }
   });
 
+  const parseNonNegInt = (raw: unknown): number => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+
+  const gamePostLimits: Record<string, { max: number; windowMs: number }> = {
+    create_room: { max: 12, windowMs: 60_000 },
+    join_room: { max: 30, windowMs: 60_000 },
+    submit_word: { max: 90, windowMs: 60_000 },
+    send_reaction: { max: 60, windowMs: 60_000 },
+  };
+
   app.post('/api/spellcheck-preview', (req, res) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`spellcheck:${ip}`, 40, 60_000)) {
+      res.status(429).json({ error: RATE_LIMIT_ERROR_MESSAGE });
+      return;
+    }
     const word = String(req.body?.word ?? '').trim();
     const customWords = Array.isArray(req.body?.customWords)
       ? req.body.customWords.map((w: unknown) => String(w))
@@ -198,7 +216,21 @@ async function bootstrap() {
         res.json({ kicked: true, reason: result.reason || 'Du bist nicht mehr im Raum.' });
         return;
       }
-      res.json({ state: result.state });
+      const sinceVersion = parseNonNegInt(req.query.sinceVersion);
+      const typingAt = parseNonNegInt(req.query.typingAt);
+      const reactionAt = parseNonNegInt(req.query.reactionAt);
+      const state = result.state;
+      if (state && sinceVersion > 0 && state.stateVersion && state.stateVersion === sinceVersion) {
+        const curTypingAt = state.typingPreview?.updatedAt ?? 0;
+        const reactions = state.recentReactions ?? [];
+        const curReactionAt =
+          reactions.length > 0 ? reactions[reactions.length - 1].createdAt : 0;
+        if (curTypingAt <= typingAt && curReactionAt <= reactionAt) {
+          res.json({ unchanged: true, serverTime: Date.now() });
+          return;
+        }
+      }
+      res.json({ state });
     } catch (err) {
       handleRouteError(res, err);
     }
@@ -211,11 +243,21 @@ async function bootstrap() {
       const type = String(body.type || '');
       const playerToken = String(body.playerToken || '').trim();
 
+      const limitCfg = gamePostLimits[type];
+      if (limitCfg) {
+        const ip = getClientIp(req);
+        if (!checkRateLimit(`game:${type}:${ip}`, limitCfg.max, limitCfg.windowMs)) {
+          res.status(429).json({ error: RATE_LIMIT_ERROR_MESSAGE });
+          return;
+        }
+      }
+
       if (type === 'create_room') {
         const state = await roomManager.createRoomHttp(
           String(body.playerName || 'Spieler 1'),
           playerToken,
-          body.settings as Partial<RoomSettings> | undefined
+          body.settings as Partial<RoomSettings> | undefined,
+          { color: body.color, avatar: body.avatar }
         );
         res.json({ state });
         return;
@@ -225,7 +267,8 @@ async function bootstrap() {
         const result = await roomManager.joinRoomHttp(
           String(body.roomCode || ''),
           String(body.playerName || 'Spieler'),
-          playerToken
+          playerToken,
+          { color: body.color, avatar: body.avatar }
         );
         if (result.error || !result.state) {
           res.status(404).json({ error: result.error || 'Raum nicht gefunden.' });
