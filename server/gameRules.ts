@@ -3,6 +3,11 @@ import {
   DEFAULT_ROOM_SETTINGS,
   JOKER_CATALOG,
   MAX_JOKERS_PER_PLAYER,
+  MAX_PLAYER_LIVES,
+  MIN_PLAYER_LIVES,
+  MIN_TURN_AFTER_PENALTY_MS,
+  POINT_STEAL_POINTS,
+  TIME_PRESSURE_PENALTY_MS,
   type JokerType,
   type PlayerJoker,
   type RarityTier,
@@ -10,7 +15,14 @@ import {
 
 const generateJokerId = customAlphabet('abcdefghjkmnpqrstuvwxyz23456789', 8);
 
-export const MAX_PLAYER_LIVES = 6;
+export {
+  MAX_PLAYER_LIVES,
+  MIN_PLAYER_LIVES,
+  MIN_TURN_AFTER_PENALTY_MS,
+  POINT_STEAL_POINTS,
+  TIME_PRESSURE_PENALTY_MS,
+};
+
 export const EXTRA_TIME_JOKER_MS = 5000;
 export const MAX_TURN_REMAINING_MS = 35000;
 
@@ -50,20 +62,35 @@ export function formatNotReadyError(unready: Array<{ name: string }>): string {
 }
 
 const JOKER_WEIGHTS: Array<{ type: JokerType; weight: number }> = [
-  { type: 'skip_pass', weight: 20 },
-  { type: 'extra_time', weight: 20 },
-  { type: 'double_points', weight: 18 },
-  { type: 'double_turn', weight: 18 },
-  { type: 'safe_round', weight: 14 },
-  { type: 'extra_life', weight: 10 },
+  { type: 'skip_pass', weight: 14 },
+  { type: 'hot_potato', weight: 11 },
+  { type: 'extra_time', weight: 15 },
+  { type: 'double_points', weight: 13 },
+  { type: 'double_turn', weight: 12 },
+  { type: 'time_pressure', weight: 12 },
+  { type: 'safe_round', weight: 10 },
+  { type: 'swap_prompt', weight: 10 },
+  { type: 'reverse_order', weight: 9 },
+  { type: 'point_steal', weight: 9 },
+  { type: 'extra_life', weight: 8 },
 ];
 
 export function rollRandomJokerType(options: {
   allowDoubleTurn: boolean;
   allowExtraLife: boolean;
+  allowReverseOrder?: boolean;
 }): JokerType {
   const pool = JOKER_WEIGHTS.filter((entry) => {
-    if (entry.type === 'double_turn' && !options.allowDoubleTurn) return false;
+    if (
+      (entry.type === 'double_turn' ||
+        entry.type === 'hot_potato' ||
+        entry.type === 'time_pressure' ||
+        entry.type === 'point_steal') &&
+      !options.allowDoubleTurn
+    ) {
+      return false;
+    }
+    if (entry.type === 'reverse_order' && !options.allowReverseOrder) return false;
     if (entry.type === 'extra_life' && !options.allowExtraLife) return false;
     return true;
   });
@@ -103,6 +130,7 @@ export function maybeAwardJokerOnAcceptedWord(params: {
   const type = rollRandomJokerType({
     allowDoubleTurn: params.participantCount >= 2,
     allowExtraLife: params.lives < MAX_PLAYER_LIVES,
+    allowReverseOrder: params.participantCount >= 3,
   });
   return createJoker(type, params.now);
 }
@@ -123,6 +151,7 @@ export function maybeAwardJokerOnLifeLost(params: {
   const type = rollRandomJokerType({
     allowDoubleTurn: params.participantCount >= 2,
     allowExtraLife: params.livesRemaining < MAX_PLAYER_LIVES,
+    allowReverseOrder: params.participantCount >= 3,
   });
   return createJoker(type, params.now);
 }
@@ -130,12 +159,17 @@ export function maybeAwardJokerOnLifeLost(params: {
 export function describeJokerUsage(
   playerName: string,
   jokerType: JokerType,
-  targetPlayerName?: string
+  targetPlayerName?: string,
+  extra?: { stolenMeters?: number; appliedImmediately?: boolean }
 ): string {
   const label = JOKER_CATALOG[jokerType].label;
   switch (jokerType) {
     case 'skip_pass':
       return `${playerName} gibt mit „${label}“ weiter!`;
+    case 'hot_potato':
+      return targetPlayerName
+        ? `${playerName} wirft ${targetPlayerName} die Heiße Kartoffel zu!`
+        : `${playerName} wirft die Heiße Kartoffel weiter!`;
     case 'safe_round':
       return `${playerName} ist für diese Frage sicher!`;
     case 'extra_life':
@@ -146,8 +180,24 @@ export function describeJokerUsage(
         : `${playerName} aktiviert einen Doppelzug!`;
     case 'extra_time':
       return `${playerName} holt sich +5 Sekunden!`;
+    case 'time_pressure':
+      return targetPlayerName
+        ? extra?.appliedImmediately
+          ? `${playerName} klaut ${targetPlayerName} sofort 3 Sekunden!`
+          : `${playerName} gibt ${targetPlayerName} −3 Sek. für den nächsten Zug!`
+        : `${playerName} macht Zeitdruck!`;
     case 'double_points':
       return `${playerName} aktiviert 2× Tiefe fürs nächste Wort!`;
+    case 'swap_prompt':
+      return `${playerName} tauscht die Frage aus!`;
+    case 'reverse_order':
+      return `${playerName} dreht die Reihenfolge um!`;
+    case 'point_steal': {
+      const meters = extra?.stolenMeters ?? POINT_STEAL_POINTS * 10;
+      return targetPlayerName
+        ? `${playerName} klaut ${targetPlayerName} ${meters.toLocaleString('de-DE')} m!`
+        : `${playerName} aktiviert Tiefenraub!`;
+    }
   }
 }
 

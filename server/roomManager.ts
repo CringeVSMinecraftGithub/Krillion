@@ -10,8 +10,6 @@ import type {
   PlayerJoker,
   PublicRoomListing,
   RarityTier,
-  ReactionEmoji,
-  ReactionEvent,
   RoomPhase,
   RoomSettings,
   RoomStatePayload,
@@ -26,7 +24,6 @@ import {
   AVATAR_IDS,
   DEFAULT_ROOM_SETTINGS,
   PLAYER_COLORS,
-  REACTION_EMOJIS,
 } from '../src/shared/types.ts';
 import {
   StorageUnavailableError,
@@ -49,6 +46,10 @@ import {
   EXTRA_TIME_JOKER_MS,
   MAX_PLAYER_LIVES,
   MAX_TURN_REMAINING_MS,
+  MIN_PLAYER_LIVES,
+  MIN_TURN_AFTER_PENALTY_MS,
+  POINT_STEAL_POINTS,
+  TIME_PRESSURE_PENALTY_MS,
   describeJokerUsage,
   formatNotReadyError,
   getUnreadyLobbyPlayers,
@@ -63,10 +64,6 @@ const generateRoomCode = customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6);
 
 const VALID_COLORS = new Set<string>(PLAYER_COLORS);
 const VALID_AVATARS = new Set<string>(AVATAR_IDS);
-const VALID_REACTIONS = new Set<string>(REACTION_EMOJIS);
-const REACTION_TTL_MS = 4500;
-const REACTION_COOLDOWN_MS = 900;
-const MAX_RECENT_REACTIONS = 8;
 
 function pickValidColor(raw: unknown): string | undefined {
   return typeof raw === 'string' && VALID_COLORS.has(raw) ? raw : undefined;
@@ -74,10 +71,6 @@ function pickValidColor(raw: unknown): string | undefined {
 
 function pickValidAvatar(raw: unknown): AvatarId | undefined {
   return typeof raw === 'string' && VALID_AVATARS.has(raw) ? (raw as AvatarId) : undefined;
-}
-
-function pickValidReaction(raw: unknown): ReactionEmoji | undefined {
-  return typeof raw === 'string' && VALID_REACTIONS.has(raw) ? (raw as ReactionEmoji) : undefined;
 }
 
 interface InternalPlayer {
@@ -109,8 +102,8 @@ interface InternalPlayer {
   safeForPromptRound?: number;
   extraTurnsOwed: number;
   doublePointsActive: boolean;
+  timePenaltyMs?: number;
   lastSubmitAt: number;
-  lastReactionAt?: number;
   disconnectTimer?: NodeJS.Timeout;
   ws?: WebSocket;
 }
@@ -133,7 +126,6 @@ interface InternalRoom {
   usedWordsLowerSet: Set<string>;
   lastTurnEvent?: TurnEventNotice;
   typingPreview?: TypingPreviewState;
-  recentReactions: ReactionEvent[];
   winnerId?: string;
   winReason?: MatchWinReason;
   eventCounter: number;
@@ -306,6 +298,7 @@ export class RoomManager {
         safeForPromptRound: p.safeForPromptRound,
         extraTurnsOwed: p.extraTurnsOwed,
         doublePointsActive: p.doublePointsActive,
+        timePenaltyMs: p.timePenaltyMs ?? 0,
         lastSubmitAt: p.lastSubmitAt,
       })),
       playerOrder: [...room.playerOrder],
@@ -366,6 +359,7 @@ export class RoomManager {
           safeForPromptRound: p.safeForPromptRound,
           extraTurnsOwed: Number(p.extraTurnsOwed ?? 0),
           doublePointsActive: Boolean(p.doublePointsActive),
+          timePenaltyMs: Math.max(0, Number(p.timePenaltyMs ?? 0)),
           connected: false,
         });
       }
@@ -399,7 +393,6 @@ export class RoomManager {
           (parsed.usedWordsInRound ?? []).map((w) => w.word.toLowerCase())
         ),
         lastTurnEvent: parsed.lastTurnEvent,
-        recentReactions: [],
         winnerId: parsed.winnerId,
         winReason: parsed.winReason,
         eventCounter: parsed.eventCounter ?? 1,
@@ -653,10 +646,6 @@ export class RoomManager {
         this.handleTypingPreview(room, player, msg.text);
         break;
 
-      case 'send_reaction':
-        this.handleSendReaction(room, player, msg.emoji);
-        break;
-
       case 'use_joker': {
         const err = this.handleUseJoker(room, player, msg.jokerId, msg.targetPlayerId);
         if (err) {
@@ -904,10 +893,6 @@ export class RoomManager {
         this.handleTypingPreview(room, player, params.action.text);
         return {};
 
-      case 'send_reaction':
-        this.handleSendReaction(room, player, params.action.emoji);
-        return {};
-
       case 'use_joker': {
         const err = this.handleUseJoker(
           room,
@@ -1010,7 +995,6 @@ export class RoomManager {
       turnsOnCurrentPrompt: 0,
       usedWordsInRound: [],
       usedWordsLowerSet: new Set(),
-      recentReactions: [],
       eventCounter: 1,
       updatedAt: Date.now(),
     };
@@ -1310,7 +1294,6 @@ export class RoomManager {
     room.usedWordsLowerSet.clear();
     room.lastTurnEvent = undefined;
     room.typingPreview = undefined;
-    room.recentReactions = [];
     room.winnerId = undefined;
     room.winReason = undefined;
     room.activePlayerId = null;
@@ -1337,6 +1320,7 @@ export class RoomManager {
       p.safeForPromptRound = undefined;
       p.extraTurnsOwed = 0;
       p.doublePointsActive = false;
+      p.timePenaltyMs = 0;
     }
 
     room.phase = 'COUNTDOWN';
@@ -1539,7 +1523,14 @@ export class RoomManager {
     room.turnNumber += 1;
     room.phase = 'PLAYING';
     room.typingPreview = undefined;
-    const turnMs = room.settings.turnDurationSec * 1000;
+    const nextPlayer = room.players.get(nextPlayerId);
+    const baseTurnMs = room.settings.turnDurationSec * 1000;
+    const penaltyMs = nextPlayer?.timePenaltyMs ? Math.max(0, nextPlayer.timePenaltyMs) : 0;
+    if (nextPlayer && penaltyMs > 0) {
+      nextPlayer.timePenaltyMs = 0;
+    }
+    const turnMs =
+      penaltyMs > 0 ? Math.max(MIN_TURN_AFTER_PENALTY_MS, baseTurnMs - penaltyMs) : baseTurnMs;
     room.turnDurationMs = turnMs;
     room.turnEndsAt = Date.now() + turnMs;
     room.pausedRemainingMs = undefined;
@@ -2031,40 +2022,6 @@ export class RoomManager {
     return changed;
   }
 
-  private pruneReactions(room: InternalRoom, now: number): ReactionEvent[] {
-    const fresh = (room.recentReactions ?? []).filter((r) => now - r.createdAt <= REACTION_TTL_MS);
-    room.recentReactions = fresh.slice(-MAX_RECENT_REACTIONS);
-    return room.recentReactions;
-  }
-
-  private handleSendReaction(room: InternalRoom, player: InternalPlayer, rawEmoji: unknown): void {
-    const emoji = pickValidReaction(rawEmoji);
-    if (!emoji) return;
-    const now = Date.now();
-    if (player.lastReactionAt && now - player.lastReactionAt < REACTION_COOLDOWN_MS) return;
-    player.lastReactionAt = now;
-
-    const reaction: ReactionEvent = {
-      id: `${now}_${room.eventCounter++}_${player.id.slice(0, 6)}`,
-      playerId: player.id,
-      playerName: player.name,
-      playerColor: player.color,
-      emoji,
-      createdAt: now,
-    };
-    const list = this.pruneReactions(room, now);
-    list.push(reaction);
-    if (list.length > MAX_RECENT_REACTIONS) {
-      room.recentReactions = list.slice(-MAX_RECENT_REACTIONS);
-    }
-
-    for (const member of room.players.values()) {
-      if (member.ws) {
-        this.send(member.ws, { type: 'reaction', reaction });
-      }
-    }
-  }
-
   private handleUseJoker(
     room: InternalRoom,
     player: InternalPlayer,
@@ -2088,10 +2045,20 @@ export class RoomManager {
     const joker = player.jokers[idx];
     const jokerType: JokerType = joker.type;
     const isMyTurn = room.activePlayerId === player.id;
+    const now = Date.now();
     let resolvedTarget: InternalPlayer | undefined;
 
     if (jokerType === 'skip_pass' && !isMyTurn) {
       return '„Weitergeben“ kannst du nur in deinem eigenen Zug einsetzen.';
+    }
+    if (jokerType === 'hot_potato' && !isMyTurn) {
+      return '„Heiße Kartoffel“ kannst du nur in deinem eigenen Zug einsetzen.';
+    }
+    if (jokerType === 'swap_prompt' && !isMyTurn) {
+      return '„Neue Frage“ kannst du nur in deinem eigenen Zug einsetzen.';
+    }
+    if (jokerType === 'swap_prompt' && room.prompts.length <= 1) {
+      return 'Keine andere Frage zum Tauschen verfügbar.';
     }
     if (jokerType === 'extra_time' && (!isMyTurn || !room.turnEndsAt)) {
       return '„+5 Sek.“ kannst du nur in deinem eigenen Zug einsetzen.';
@@ -2105,31 +2072,56 @@ export class RoomManager {
     if (jokerType === 'double_points' && player.doublePointsActive) {
       return '2× Tiefe ist für dein nächstes Wort schon aktiv!';
     }
-    if (jokerType === 'double_turn') {
-      const eligibleOpponents = this.getEligiblePlayers(room).filter(
-        (p) => p.id !== player.id && p.extraTurnsOwed < 1
-      );
-      if (targetPlayerId) {
-        const candidate = room.players.get(targetPlayerId);
-        if (
-          !candidate ||
-          candidate.id === player.id ||
-          candidate.eliminated ||
-          candidate.isSpectator ||
-          this.isSafeThisRound(room, candidate)
-        ) {
+    if (jokerType === 'reverse_order' && this.getEligiblePlayers(room).length < 3) {
+      return 'Richtungswechsel lohnt sich erst ab 3 aktiven Spielern.';
+    }
+
+    if (
+      jokerType === 'double_turn' ||
+      jokerType === 'hot_potato' ||
+      jokerType === 'time_pressure' ||
+      jokerType === 'point_steal'
+    ) {
+      const activeRemaining = room.turnEndsAt ? Math.max(0, room.turnEndsAt - now) : 0;
+      const basePool =
+        jokerType === 'point_steal' ? this.getAlivePlayers(room) : this.getEligiblePlayers(room);
+      const isCandidateValid = (c: InternalPlayer): string | null => {
+        if (c.id === player.id || c.eliminated || c.isSpectator) {
           return 'Diese Person kann gerade nicht gewählt werden.';
         }
-        if (candidate.extraTurnsOwed >= 1) {
-          return `${candidate.name} ist schon im Doppelzug.`;
+        if (jokerType !== 'point_steal' && this.isSafeThisRound(room, c)) {
+          return `${c.name} ist diese Frage sicher.`;
         }
+        if (jokerType === 'double_turn' && c.extraTurnsOwed >= 1) {
+          return `${c.name} ist schon im Doppelzug.`;
+        }
+        if (jokerType === 'time_pressure') {
+          if (c.id === room.activePlayerId && activeRemaining <= MIN_TURN_AFTER_PENALTY_MS) {
+            return `${c.name} hat kaum noch Zeit übrig.`;
+          }
+          if (c.id !== room.activePlayerId && (c.timePenaltyMs ?? 0) > 0) {
+            return `${c.name} steht bereits unter Zeitdruck.`;
+          }
+        }
+        if (jokerType === 'point_steal' && c.score <= 0) {
+          return `${c.name} hat noch keine Tiefe zum Klauen.`;
+        }
+        return null;
+      };
+
+      const eligibleOpponents = basePool.filter((c) => isCandidateValid(c) === null);
+      if (targetPlayerId) {
+        const candidate = room.players.get(targetPlayerId);
+        if (!candidate) return 'Diese Person kann gerade nicht gewählt werden.';
+        const errMsg = isCandidateValid(candidate);
+        if (errMsg) return errMsg;
         resolvedTarget = candidate;
       } else if (eligibleOpponents.length === 1) {
         resolvedTarget = eligibleOpponents[0];
       } else if (eligibleOpponents.length === 0) {
-        return 'Kein passendes Ziel für den Doppelzug verfügbar.';
+        return 'Kein passendes Ziel verfügbar.';
       } else {
-        return 'Bitte wähle eine Person für den Doppelzug.';
+        return 'Bitte wähle eine Zielperson.';
       }
     }
 
@@ -2137,18 +2129,43 @@ export class RoomManager {
     player.jokers.splice(idx, 1);
     player.jokersUsedCount = (player.jokersUsedCount ?? 0) + 1;
 
-    const message = describeJokerUsage(player.name, jokerType, resolvedTarget?.name);
+    // Pre-compute receiver for skip_pass so they receive the quick popup
+    let passReceiver: InternalPlayer | undefined;
+    if (jokerType === 'skip_pass') {
+      const nextId =
+        room.roundStage === 'FINAL_CHECK'
+          ? room.finalCheckPendingIds.find((id) => id !== player.id)
+          : this.pickNextAlivePlayerId(room);
+      if (nextId && nextId !== player.id) {
+        passReceiver = room.players.get(nextId);
+      }
+    }
+
+    const appliedImmediately =
+      jokerType === 'time_pressure' &&
+      Boolean(resolvedTarget && resolvedTarget.id === room.activePlayerId && room.turnEndsAt);
+    const stolenPoints =
+      jokerType === 'point_steal' && resolvedTarget
+        ? Math.min(POINT_STEAL_POINTS, resolvedTarget.score)
+        : 0;
+    const stolenMeters = stolenPoints * 10;
+
+    const eventTarget = resolvedTarget ?? passReceiver;
+    const message = describeJokerUsage(player.name, jokerType, eventTarget?.name, {
+      stolenMeters,
+      appliedImmediately,
+    });
     room.lastTurnEvent = {
       id: room.eventCounter++,
       type: 'joker_used',
       playerId: player.id,
       playerName: player.name,
       jokerType,
-      targetPlayerId: resolvedTarget?.id,
-      targetPlayerName: resolvedTarget?.name,
+      targetPlayerId: eventTarget?.id,
+      targetPlayerName: eventTarget?.name,
+      stolenMeters: stolenMeters > 0 ? stolenMeters : undefined,
       message,
     };
-    this.broadcastEvent(room, message, 'info');
 
     switch (jokerType) {
       case 'skip_pass':
@@ -2159,6 +2176,22 @@ export class RoomManager {
         room.typingPreview = undefined;
         player.extraTurnsOwed = 0;
         this.advanceAfterTurnCompleted(room, player.id, true);
+        return undefined;
+
+      case 'hot_potato':
+        if (room.turnTimer) {
+          clearTimeout(room.turnTimer);
+          room.turnTimer = undefined;
+        }
+        room.typingPreview = undefined;
+        player.extraTurnsOwed = 0;
+        if (room.roundStage === 'FINAL_CHECK') {
+          const rest = room.finalCheckPendingIds.filter(
+            (id) => id !== player.id && id !== resolvedTarget?.id
+          );
+          room.finalCheckPendingIds = resolvedTarget ? [resolvedTarget.id, ...rest] : rest;
+        }
+        this.startTurn(room, resolvedTarget?.id);
         return undefined;
 
       case 'safe_round':
@@ -2191,7 +2224,6 @@ export class RoomManager {
         return undefined;
 
       case 'extra_time': {
-        const now = Date.now();
         const currentRemaining = Math.max(0, (room.turnEndsAt ?? now) - now);
         const nextRemaining = Math.min(MAX_TURN_REMAINING_MS, currentRemaining + EXTRA_TIME_JOKER_MS);
         room.turnEndsAt = now + nextRemaining;
@@ -2207,10 +2239,84 @@ export class RoomManager {
         return undefined;
       }
 
+      case 'time_pressure': {
+        if (resolvedTarget) {
+          if (appliedImmediately && room.turnEndsAt) {
+            const currentRemaining = Math.max(0, room.turnEndsAt - now);
+            const nextRemaining = Math.max(
+              MIN_TURN_AFTER_PENALTY_MS,
+              currentRemaining - TIME_PRESSURE_PENALTY_MS
+            );
+            room.turnEndsAt = now + nextRemaining;
+            if (room.turnTimer) clearTimeout(room.turnTimer);
+            room.turnTimer = setTimeout(() => {
+              this.handleTurnTimeout(room);
+            }, nextRemaining);
+          } else {
+            resolvedTarget.timePenaltyMs = TIME_PRESSURE_PENALTY_MS;
+          }
+        }
+        this.broadcastRoomState(room);
+        return undefined;
+      }
+
       case 'double_points':
         player.doublePointsActive = true;
         this.broadcastRoomState(room);
         return undefined;
+
+      case 'swap_prompt': {
+        if (room.turnTimer) {
+          clearTimeout(room.turnTimer);
+          room.turnTimer = undefined;
+        }
+        if (room.prompts.length > 1) {
+          const curIdx = (Math.max(1, room.currentRound) - 1) % room.prompts.length;
+          const [oldPrompt] = room.prompts.splice(curIdx, 1);
+          if (oldPrompt) room.prompts.push(oldPrompt);
+        }
+        room.turnsOnCurrentPrompt = 0;
+        room.roundStage = 'NORMAL';
+        room.finalCheckPendingIds = [];
+        room.usedWordsInRound = [];
+        room.usedWordsLowerSet.clear();
+        room.typingPreview = undefined;
+        for (const p of room.players.values()) {
+          p.myAcceptedInPrompt = [];
+          if (p.safeForPromptRound === room.currentRound) {
+            p.safeForPromptRound = undefined;
+          }
+        }
+        this.startTurn(room, player.id);
+        return undefined;
+      }
+
+      case 'reverse_order': {
+        room.playerOrder.reverse();
+        if (room.roundStage === 'FINAL_CHECK' && room.finalCheckPendingIds.length > 2) {
+          const [head, ...rest] = room.finalCheckPendingIds;
+          room.finalCheckPendingIds = [head, ...rest.reverse()];
+        }
+        this.broadcastRoomState(room);
+        return undefined;
+      }
+
+      case 'point_steal': {
+        if (resolvedTarget && stolenPoints > 0) {
+          resolvedTarget.score = Math.max(0, resolvedTarget.score - stolenPoints);
+          resolvedTarget.depthMeters = resolvedTarget.score * 10;
+          player.score += stolenPoints;
+          player.depthMeters = player.score * 10;
+        }
+        const targetDepth = room.settings.targetDepthMeters;
+        if (targetDepth > 0 && player.depthMeters >= targetDepth) {
+          room.winnerId = player.id;
+          this.finishMatch(room, 'depth_reached');
+          return undefined;
+        }
+        this.broadcastRoomState(room);
+        return undefined;
+      }
     }
   }
 
@@ -2273,7 +2379,6 @@ export class RoomManager {
     room.usedWordsLowerSet.clear();
     room.lastTurnEvent = undefined;
     room.typingPreview = undefined;
-    room.recentReactions = [];
     room.winnerId = undefined;
     room.winReason = undefined;
     room.turnEndsAt = undefined;
@@ -2300,6 +2405,7 @@ export class RoomManager {
       p.safeForPromptRound = undefined;
       p.extraTurnsOwed = 0;
       p.doublePointsActive = false;
+      p.timePenaltyMs = 0;
       p.isReady = p.isHost;
     }
 
@@ -2339,6 +2445,7 @@ export class RoomManager {
       isSafeThisRound: this.isSafeThisRound(room, p),
       extraTurnsOwed: p.extraTurnsOwed,
       doublePointsActive: p.doublePointsActive,
+      timePenaltyMs: p.timePenaltyMs ?? 0,
     }));
 
     const promptDef =
@@ -2400,7 +2507,6 @@ export class RoomManager {
         room.typingPreview.playerId === room.activePlayerId
           ? room.typingPreview
           : undefined,
-      recentReactions: this.pruneReactions(room, Date.now()),
       myAcceptedAnswers: me?.myAcceptedInPrompt ?? [],
       myJokers: me?.jokers ?? [],
       gameWinner,
@@ -2449,7 +2555,10 @@ export class RoomManager {
     const minLen = Math.max(2, Math.min(12, Number(patch.minWordLength ?? base.minWordLength)));
     const maxLen = Math.max(minLen + 2, Math.min(60, Number(patch.maxWordLength ?? base.maxWordLength)));
     const turnSec = Math.max(4, Math.min(30, Number(patch.turnDurationSec ?? base.turnDurationSec)));
-    const lives = Math.max(1, Math.min(5, Number(patch.startingLives ?? base.startingLives)));
+    const lives = Math.max(
+      MIN_PLAYER_LIVES,
+      Math.min(MAX_PLAYER_LIVES, Math.round(Number(patch.startingLives ?? base.startingLives)))
+    );
 
     return {
       isPublic: patch.isPublic ?? base.isPublic,

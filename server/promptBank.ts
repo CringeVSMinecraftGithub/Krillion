@@ -18,6 +18,8 @@ import {
 } from './germanDictionary.ts';
 import { PROMPTS_CULTURE_SPORT } from './promptsCultureSport.ts';
 import { PROMPTS_FOOD_HOME } from './promptsFoodHome.ts';
+import { PROMPTS_INTERACTIVE_A } from './promptsInteractiveA.ts';
+import { PROMPTS_INTERACTIVE_B } from './promptsInteractiveB.ts';
 import { PROMPTS_LIFE_FUN_A } from './promptsLifeFunA.ts';
 import { PROMPTS_LIFE_FUN_B } from './promptsLifeFunB.ts';
 import { PROMPTS_NATURE_GEO, SHARED_WORD_POOLS } from './promptsNatureGeo.ts';
@@ -34,6 +36,8 @@ const PROMPTS: PromptDefinition[] = [
   ...PROMPTS_CULTURE_SPORT,
   ...PROMPTS_LIFE_FUN_A,
   ...PROMPTS_LIFE_FUN_B,
+  ...PROMPTS_INTERACTIVE_A,
+  ...PROMPTS_INTERACTIVE_B,
 ];
 
 const PROMPTS_BY_ID = new Map<string, PromptDefinition>();
@@ -499,29 +503,76 @@ export function selectPromptsForMatch(settings: RoomSettings): PromptDefinition[
       rareExamples: [],
     }));
 
-  let pool = PROMPTS.filter((p) => enabled.has(p.category));
-  if (settings.difficulty === 'leicht') {
-    const easyFirst = pool.filter((p) => p.difficulty === 'leicht' || p.difficulty === 'mittel');
-    if (easyFirst.length >= 8) pool = easyFirst;
-  } else if (settings.difficulty === 'schwer') {
-    const hardFirst = pool.filter((p) => p.difficulty === 'mittel' || p.difficulty === 'schwer');
-    if (hardFirst.length >= 8) pool = hardFirst;
-  }
+  const targetCount = Math.max(1, settings.totalRounds - customDefs.length);
+  const allMatching = PROMPTS.filter((p) => enabled.has(p.category));
+  const basePool = allMatching.length > 0 ? allMatching : [...PROMPTS];
+  const easyOnly = basePool.filter((p) => p.difficulty === 'leicht');
+  const midOnly = basePool.filter((p) => p.difficulty === 'mittel');
+  const hardOnly = basePool.filter((p) => p.difficulty === 'schwer');
 
-  if (pool.length === 0) pool = [...PROMPTS];
-
-  if (settings.promptOrder === 'thematisch') {
-    pool = [...pool].sort((a, b) => a.category.localeCompare(b.category));
-  } else {
-    pool = fisherYatesShuffle(pool);
-    for (let i = 1; i < pool.length; i++) {
-      if (pool[i].category === pool[i - 1].category) {
-        const swapIdx = pool.findIndex((p, idx) => idx > i && p.category !== pool[i - 1].category);
+  const arrange = (items: PromptDefinition[]): PromptDefinition[] => {
+    if (settings.promptOrder === 'thematisch') {
+      return [...items].sort((a, b) => a.category.localeCompare(b.category));
+    }
+    const shuffled = fisherYatesShuffle(items);
+    for (let i = 1; i < shuffled.length; i++) {
+      if (shuffled[i].category === shuffled[i - 1].category) {
+        const swapIdx = shuffled.findIndex((p, idx) => idx > i && p.category !== shuffled[i - 1].category);
         if (swapIdx !== -1) {
-          [pool[i], pool[swapIdx]] = [pool[swapIdx], pool[i]];
+          [shuffled[i], shuffled[swapIdx]] = [shuffled[swapIdx], shuffled[i]];
         }
       }
     }
+    return shuffled;
+  };
+
+  let pool: PromptDefinition[];
+  if (settings.difficulty === 'leicht') {
+    if (easyOnly.length >= Math.min(10, targetCount)) {
+      const primary = arrange(easyOnly);
+      if (primary.length < targetCount) {
+        const pad = arrange(midOnly.length > 0 ? midOnly : hardOnly);
+        pool = [...primary, ...pad];
+      } else {
+        pool = primary;
+      }
+    } else {
+      const easyMid = [...easyOnly, ...midOnly];
+      pool = arrange(easyMid.length >= 6 ? easyMid : basePool);
+    }
+  } else if (settings.difficulty === 'schwer') {
+    if (hardOnly.length >= Math.min(10, targetCount)) {
+      const primary = arrange(hardOnly);
+      if (primary.length < targetCount) {
+        const pad = arrange(midOnly.length > 0 ? midOnly : easyOnly);
+        pool = [...primary, ...pad];
+      } else {
+        pool = primary;
+      }
+    } else {
+      const midHard = [...midOnly, ...hardOnly];
+      pool = arrange(midHard.length >= 6 ? midHard : basePool);
+    }
+  } else if (midOnly.length >= 6) {
+    const shuffledEasy = fisherYatesShuffle(easyOnly);
+    const shuffledHard = fisherYatesShuffle(hardOnly);
+    const easyQuota = Math.ceil(midOnly.length * 0.55);
+    const hardQuota = Math.ceil(midOnly.length * 0.25);
+    const curated = [
+      ...midOnly,
+      ...shuffledEasy.slice(0, easyQuota),
+      ...shuffledHard.slice(0, hardQuota),
+    ];
+    const primary = arrange(curated);
+    if (primary.length < targetCount) {
+      const chosenIds = new Set(primary.map((p) => p.id));
+      const remainder = arrange(basePool.filter((p) => !chosenIds.has(p.id)));
+      pool = [...primary, ...remainder];
+    } else {
+      pool = primary;
+    }
+  } else {
+    pool = arrange(basePool);
   }
 
   const combined = [...customDefs, ...pool];

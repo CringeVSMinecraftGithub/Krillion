@@ -60,7 +60,6 @@ export default function App() {
     reconnecting,
     roomState,
     liveTypingPreview,
-    reactions,
     lastWordFeedback,
     toasts,
     serverOffsetMs,
@@ -276,7 +275,6 @@ export default function App() {
               room={roomState}
               transport={transport}
               liveTypingPreview={liveTypingPreview}
-              reactions={reactions}
               playerColor={playerColor}
               playerAvatar={playerAvatar}
               serverOffsetMs={serverOffsetMs}

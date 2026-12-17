@@ -179,7 +179,6 @@ async function bootstrap() {
     create_room: { max: 12, windowMs: 60_000 },
     join_room: { max: 30, windowMs: 60_000 },
     submit_word: { max: 90, windowMs: 60_000 },
-    send_reaction: { max: 60, windowMs: 60_000 },
   };
 
   app.post('/api/spellcheck-preview', (req, res) => {
@@ -218,14 +217,10 @@ async function bootstrap() {
       }
       const sinceVersion = parseNonNegInt(req.query.sinceVersion);
       const typingAt = parseNonNegInt(req.query.typingAt);
-      const reactionAt = parseNonNegInt(req.query.reactionAt);
       const state = result.state;
       if (state && sinceVersion > 0 && state.stateVersion && state.stateVersion === sinceVersion) {
         const curTypingAt = state.typingPreview?.updatedAt ?? 0;
-        const reactions = state.recentReactions ?? [];
-        const curReactionAt =
-          reactions.length > 0 ? reactions[reactions.length - 1].createdAt : 0;
-        if (curTypingAt <= typingAt && curReactionAt <= reactionAt) {
+        if (curTypingAt <= typingAt) {
           res.json({ unchanged: true, serverTime: Date.now() });
           return;
         }

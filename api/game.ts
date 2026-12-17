@@ -1,5 +1,4 @@
 import {
-  REACTION_TTL_MS,
   buildClientRoomState,
   createStoredRoom,
   getAndAdvanceStoredRoom,
@@ -39,7 +38,6 @@ const POST_RATE_LIMITS: Record<string, { max: number; windowMs: number }> = {
   create_room: { max: 12, windowMs: 60_000 },
   join_room: { max: 30, windowMs: 60_000 },
   submit_word: { max: 90, windowMs: 60_000 },
-  send_reaction: { max: 60, windowMs: 60_000 },
 };
 
 export default async function handler(req: VercelReq, res: VercelRes) {
@@ -66,7 +64,6 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
       const sinceVersion = parseNonNegInt(getQueryParam(req, 'sinceVersion'));
       const typingAt = parseNonNegInt(getQueryParam(req, 'typingAt'));
-      const reactionAt = parseNonNegInt(getQueryParam(req, 'reactionAt'));
       const curVer = result.room.version ?? 1;
       if (sinceVersion > 0 && curVer === sinceVersion) {
         const now = Date.now();
@@ -77,15 +74,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           result.room.typingPreview.playerId === result.room.activePlayerId
             ? result.room.typingPreview.updatedAt
             : 0;
-        const reactions = result.room.recentReactions ?? [];
-        let curReactionAt = 0;
-        for (let i = reactions.length - 1; i >= 0; i--) {
-          if (now - reactions[i].createdAt <= REACTION_TTL_MS) {
-            curReactionAt = reactions[i].createdAt;
-            break;
-          }
-        }
-        if (curTypingAt <= typingAt && curReactionAt <= reactionAt) {
+        if (curTypingAt <= typingAt) {
           sendJson(res, 200, { unchanged: true, serverTime: now });
           return;
         }

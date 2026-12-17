@@ -23,6 +23,12 @@ export type CategoryId =
   | 'mensch'
   | 'buchstaben'
   | 'komposita'
+  | 'ausreden'
+  | 'ueberleben'
+  | 'krimi'
+  | 'fantasie'
+  | 'zukunft'
+  | 'duell'
   | 'eigene';
 
 export const CATEGORY_LABELS: Record<CategoryId, string> = {
@@ -44,6 +50,12 @@ export const CATEGORY_LABELS: Record<CategoryId, string> = {
   mensch: 'Mensch & Familie',
   buchstaben: 'Buchstaben-Rätsel',
   komposita: 'Wort-Kombis',
+  ausreden: 'Ausreden & Peinliches',
+  ueberleben: 'Survival & Abenteuer',
+  krimi: 'Krimi & Geheimnis',
+  fantasie: 'Fantasie & Mythen',
+  zukunft: 'Zukunft & Retro',
+  duell: 'Wort-Challenges',
   eigene: 'Eigene Aufgaben',
 };
 
@@ -66,7 +78,16 @@ export const PLAYABLE_CATEGORIES: CategoryId[] = [
   'mensch',
   'buchstaben',
   'komposita',
+  'ausreden',
+  'ueberleben',
+  'krimi',
+  'fantasie',
+  'zukunft',
+  'duell',
 ];
+
+export const MIN_PLAYER_LIVES = 1;
+export const MAX_PLAYER_LIVES = 10;
 
 export interface RoomSettings {
   isPublic: boolean;
@@ -118,11 +139,16 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
 
 export type JokerType =
   | 'skip_pass'
+  | 'hot_potato'
   | 'safe_round'
   | 'extra_life'
   | 'double_turn'
   | 'extra_time'
-  | 'double_points';
+  | 'time_pressure'
+  | 'double_points'
+  | 'swap_prompt'
+  | 'reverse_order'
+  | 'point_steal';
 
 export interface JokerDefinition {
   type: JokerType;
@@ -131,10 +157,23 @@ export interface JokerDefinition {
   description: string;
   requiresOwnTurn: boolean;
   requiresTarget: boolean;
-  accent: 'cyan' | 'emerald' | 'rose' | 'amber' | 'violet' | 'sky';
+  accent:
+    | 'cyan'
+    | 'emerald'
+    | 'rose'
+    | 'amber'
+    | 'violet'
+    | 'sky'
+    | 'orange'
+    | 'fuchsia'
+    | 'indigo'
+    | 'teal';
 }
 
 export const MAX_JOKERS_PER_PLAYER = 3;
+export const TIME_PRESSURE_PENALTY_MS = 3000;
+export const MIN_TURN_AFTER_PENALTY_MS = 2500;
+export const POINT_STEAL_POINTS = 30;
 
 export const JOKER_CATALOG: Record<JokerType, JokerDefinition> = {
   skip_pass: {
@@ -145,6 +184,15 @@ export const JOKER_CATALOG: Record<JokerType, JokerDefinition> = {
     requiresOwnTurn: true,
     requiresTarget: false,
     accent: 'cyan',
+  },
+  hot_potato: {
+    type: 'hot_potato',
+    label: 'Heiße Kartoffel',
+    shortHint: 'Zug zuwerfen',
+    description: 'Wirft deinen Zug ohne Lebensverlust gezielt an eine Person deiner Wahl.',
+    requiresOwnTurn: true,
+    requiresTarget: true,
+    accent: 'orange',
   },
   safe_round: {
     type: 'safe_round',
@@ -159,7 +207,7 @@ export const JOKER_CATALOG: Record<JokerType, JokerDefinition> = {
     type: 'extra_life',
     label: '+1 Leben',
     shortHint: 'Sofort heilen',
-    description: 'Schenkt dir sofort ein zusätzliches Herz (bis max. 6 Leben).',
+    description: `Schenkt dir sofort ein zusätzliches Herz (bis max. ${MAX_PLAYER_LIVES} Leben).`,
     requiresOwnTurn: false,
     requiresTarget: false,
     accent: 'rose',
@@ -182,6 +230,15 @@ export const JOKER_CATALOG: Record<JokerType, JokerDefinition> = {
     requiresTarget: false,
     accent: 'sky',
   },
+  time_pressure: {
+    type: 'time_pressure',
+    label: 'Zeitdruck',
+    shortHint: '−3 Sek. für Ziel',
+    description: 'Zieht einer Person 3 Sekunden ab (sofort oder im nächsten Zug, min. 2,5 s).',
+    requiresOwnTurn: false,
+    requiresTarget: true,
+    accent: 'fuchsia',
+  },
   double_points: {
     type: 'double_points',
     label: '2× Tiefe',
@@ -189,6 +246,33 @@ export const JOKER_CATALOG: Record<JokerType, JokerDefinition> = {
     description: 'Dein nächstes gültiges Wort bringt doppelte Punkte und Meter.',
     requiresOwnTurn: false,
     requiresTarget: false,
+    accent: 'amber',
+  },
+  swap_prompt: {
+    type: 'swap_prompt',
+    label: 'Neue Frage',
+    shortHint: 'Aufgabe tauschen',
+    description: 'Tauscht die aktuelle Frage gegen eine neue und startet deinen Timer frisch.',
+    requiresOwnTurn: true,
+    requiresTarget: false,
+    accent: 'indigo',
+  },
+  reverse_order: {
+    type: 'reverse_order',
+    label: 'Richtungswechsel',
+    shortHint: 'Reihenfolge drehen',
+    description: 'Kehrt die Spielreihenfolge sofort um (ab 3 aktiven Spielern).',
+    requiresOwnTurn: false,
+    requiresTarget: false,
+    accent: 'teal',
+  },
+  point_steal: {
+    type: 'point_steal',
+    label: 'Tiefenraub',
+    shortHint: '300 m klauen',
+    description: 'Klaut einer Person bis zu 300 m Tiefe und schreibt sie dir sofort gut.',
+    requiresOwnTurn: false,
+    requiresTarget: true,
     accent: 'amber',
   },
 };
@@ -264,6 +348,8 @@ export const PLAYER_COLORS = [
 
 export const AVATAR_IDS = [
   'fish',
+  'real_fish',
+  'seal',
   'shell',
   'turtle',
   'anchor',
@@ -278,18 +364,6 @@ export const AVATAR_IDS = [
 ] as const;
 
 export type AvatarId = (typeof AVATAR_IDS)[number];
-
-export const REACTION_EMOJIS = ['😂', '🔥', '😱', '👏', '💀'] as const;
-export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
-
-export interface ReactionEvent {
-  id: string;
-  playerId: string;
-  playerName: string;
-  playerColor: string;
-  emoji: ReactionEmoji;
-  createdAt: number;
-}
 
 export interface PlayerInfo {
   id: string;
@@ -324,6 +398,7 @@ export interface PlayerInfo {
   isSafeThisRound: boolean;
   extraTurnsOwed: number;
   doublePointsActive: boolean;
+  timePenaltyMs?: number;
   bestStreak?: number;
   jokersUsedCount?: number;
   closestSaveMs?: number;
@@ -391,6 +466,7 @@ export interface TurnEventNotice {
   jokerType?: JokerType;
   targetPlayerId?: string;
   targetPlayerName?: string;
+  stolenMeters?: number;
   message?: string;
 }
 
@@ -433,7 +509,6 @@ export interface RoomStatePayload {
   usedWordsInRound: TurnWordEntry[];
   lastTurnEvent?: TurnEventNotice;
   typingPreview?: TypingPreviewState;
-  recentReactions?: ReactionEvent[];
   myAcceptedAnswers: MyRoundSubmission[];
   myJokers: PlayerJoker[];
   lastRoundSummary?: RoundSummaryPayload;
@@ -520,7 +595,6 @@ export type ClientToServerMessage =
   | { type: 'kick_player'; targetPlayerId: string }
   | { type: 'submit_word'; word: string }
   | { type: 'typing_preview'; text: string }
-  | { type: 'send_reaction'; emoji: string }
   | { type: 'use_joker'; jokerId: string; targetPlayerId?: string }
   | { type: 'sync_state' }
   | { type: 'ping'; ts: number };
@@ -528,7 +602,6 @@ export type ClientToServerMessage =
 export type ServerToClientMessage =
   | { type: 'room_state'; state: RoomStatePayload }
   | { type: 'typing_preview'; preview: TypingPreviewState }
-  | { type: 'reaction'; reaction: ReactionEvent }
   | { type: 'word_feedback'; result: WordValidationResult }
   | { type: 'player_event'; message: string; kind: 'info' | 'success' | 'warning' | 'error' }
   | { type: 'error'; message: string }

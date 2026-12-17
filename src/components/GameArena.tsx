@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeftRight,
   Award,
   Check,
   Clock,
@@ -10,11 +11,14 @@ import {
   Forward,
   Heart,
   HeartCrack,
+  Hourglass,
   Link2,
   Loader2,
   LogOut,
+  Magnet,
   Pause,
   Play,
+  RefreshCw,
   Repeat2,
   RotateCcw,
   Send,
@@ -23,6 +27,7 @@ import {
   Skull,
   Sparkles,
   Square,
+  Target,
   Timer,
   Trophy,
   UserX,
@@ -34,8 +39,9 @@ import {
   AVATAR_IDS,
   JOKER_CATALOG,
   MAX_JOKERS_PER_PLAYER,
+  MAX_PLAYER_LIVES,
+  MIN_TURN_AFTER_PENALTY_MS,
   PLAYER_COLORS,
-  REACTION_EMOJIS,
   type AvatarId,
   type ClientToServerMessage,
   type JokerDefinition,
@@ -43,8 +49,6 @@ import {
   type PlayerInfo,
   type PlayerJoker,
   type RarityTier,
-  type ReactionEmoji,
-  type ReactionEvent,
   type RoomSettings,
   type RoomStatePayload,
   type TypingPreviewState,
@@ -54,10 +58,16 @@ import { soundFX } from '../utils/sound.ts';
 import { ConfettiBurst } from './ConfettiBurst.tsx';
 import { DepthVisualizer } from './DepthVisualizer.tsx';
 import { LobbySettingsPanel } from './LobbySettingsPanel.tsx';
-import { AVATAR_ICON_MAP, AVATAR_LABELS, PlayerAvatar } from './PlayerAvatar.tsx';
+import { AVATAR_ICON_MAP, AVATAR_IMAGE_MAP, AVATAR_LABELS, PlayerAvatar } from './PlayerAvatar.tsx';
 
-const MAX_PLAYER_LIVES = 6;
-const REACTION_COOLDOWN_MS = 900;
+interface JokerPopupState {
+  id: number;
+  jokerType: JokerType;
+  title: string;
+  subtitle: string;
+  accent: JokerDefinition['accent'];
+  durationMs: number;
+}
 
 interface ScorePopupState {
   id: number;
@@ -70,7 +80,6 @@ interface GameArenaProps {
   room: RoomStatePayload;
   transport: 'detecting' | 'ws' | 'http';
   liveTypingPreview: TypingPreviewState | null;
-  reactions: ReactionEvent[];
   playerColor: string;
   playerAvatar: AvatarId | '';
   serverOffsetMs: number;
@@ -99,65 +108,125 @@ function getTierColor(tier: RarityTier): string {
 
 function renderJokerIcon(type: JokerType, className = 'w-4 h-4') {
   switch (type) {
-    case 'skip_pass':
-      return <Forward className={className} />;
-    case 'safe_round':
-      return <ShieldCheck className={className} />;
-    case 'extra_life':
-      return <Heart className={`${className} fill-current`} />;
-    case 'double_turn':
-      return <Repeat2 className={className} />;
-    case 'extra_time':
-      return <Timer className={className} />;
-    case 'double_points':
-      return <Zap className={className} />;
+    case 'skip_pass': return <Forward className={className} />;
+    case 'hot_potato': return <Target className={className} />;
+    case 'safe_round': return <ShieldCheck className={className} />;
+    case 'extra_life': return <Heart className={`${className} fill-current`} />;
+    case 'double_turn': return <Repeat2 className={className} />;
+    case 'extra_time': return <Timer className={className} />;
+    case 'time_pressure': return <Hourglass className={className} />;
+    case 'double_points': return <Zap className={className} />;
+    case 'swap_prompt': return <RefreshCw className={className} />;
+    case 'reverse_order': return <ArrowLeftRight className={className} />;
+    case 'point_steal': return <Magnet className={className} />;
   }
 }
 
-function getJokerAccentClasses(accent: JokerDefinition['accent']) {
-  switch (accent) {
-    case 'cyan':
-      return {
-        button: 'bg-[#00F5D4]/12 border-[#00F5D4]/50 text-cyan-100 hover:bg-[#00F5D4]/20 hover:border-[#00F5D4]',
-        icon: 'text-[#00F5D4]',
-        hint: 'text-cyan-300/85',
-        selected: 'ring-2 ring-[#00F5D4]',
-      };
-    case 'emerald':
-      return {
-        button: 'bg-emerald-500/12 border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/20 hover:border-emerald-300',
-        icon: 'text-emerald-300',
-        hint: 'text-emerald-300/85',
-        selected: 'ring-2 ring-emerald-300',
-      };
-    case 'rose':
-      return {
-        button: 'bg-[#FF2A85]/12 border-[#FF2A85]/50 text-rose-100 hover:bg-[#FF2A85]/20 hover:border-[#FF2A85]',
-        icon: 'text-[#FF2A85]',
-        hint: 'text-rose-300/85',
-        selected: 'ring-2 ring-[#FF2A85]',
-      };
-    case 'violet':
-      return {
-        button: 'bg-violet-500/15 border-violet-400/55 text-violet-100 hover:bg-violet-500/25 hover:border-violet-300',
-        icon: 'text-violet-300',
-        hint: 'text-violet-300/85',
-        selected: 'ring-2 ring-violet-300',
-      };
-    case 'sky':
-      return {
-        button: 'bg-sky-500/12 border-sky-400/50 text-sky-100 hover:bg-sky-500/20 hover:border-sky-300',
-        icon: 'text-sky-300',
-        hint: 'text-sky-300/85',
-        selected: 'ring-2 ring-sky-300',
-      };
-    case 'amber':
-      return {
-        button: 'bg-amber-400/12 border-amber-400/55 text-amber-100 hover:bg-amber-400/20 hover:border-amber-300',
-        icon: 'text-amber-300',
-        hint: 'text-amber-300/85',
-        selected: 'ring-2 ring-amber-300',
-      };
+const JOKER_ACCENT_STYLES: Record<
+  JokerDefinition['accent'],
+  {
+    button: string;
+    icon: string;
+    hint: string;
+    selected: string;
+    picker: string;
+    pickerTitle: string;
+    pickerBtn: string;
+    popupCard: string;
+    popupBadge: string;
+    popupTitle: string;
+    popupBar: string;
+  }
+> = {
+  cyan: {
+    button: 'bg-[#00F5D4]/12 border-[#00F5D4]/50 text-cyan-100 hover:bg-[#00F5D4]/20 hover:border-[#00F5D4]',
+    icon: 'text-[#00F5D4]', hint: 'text-cyan-300/85', selected: 'ring-2 ring-[#00F5D4]',
+    picker: 'bg-cyan-950/35 border-[#00F5D4]/45', pickerTitle: 'text-cyan-200',
+    pickerBtn: 'border-[#00F5D4]/50 hover:bg-[#00F5D4]/20 focus-visible:ring-[#00F5D4]',
+    popupCard: 'bg-[#061822]/95 border-[#00F5D4]/65 shadow-[0_14px_38px_-10px_rgba(0,245,212,0.5)]',
+    popupBadge: 'bg-[#00F5D4]/18 border-[#00F5D4]/45 text-[#00F5D4]', popupTitle: 'text-[#00F5D4]', popupBar: 'bg-[#00F5D4]',
+  },
+  emerald: {
+    button: 'bg-emerald-500/12 border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/20 hover:border-emerald-300',
+    icon: 'text-emerald-300', hint: 'text-emerald-300/85', selected: 'ring-2 ring-emerald-300',
+    picker: 'bg-emerald-950/35 border-emerald-400/45', pickerTitle: 'text-emerald-200',
+    pickerBtn: 'border-emerald-400/50 hover:bg-emerald-500/20 focus-visible:ring-emerald-300',
+    popupCard: 'bg-[#071B17]/95 border-emerald-400/65 shadow-[0_14px_38px_-10px_rgba(52,211,153,0.45)]',
+    popupBadge: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-300', popupTitle: 'text-emerald-300', popupBar: 'bg-emerald-400',
+  },
+  rose: {
+    button: 'bg-[#FF2A85]/12 border-[#FF2A85]/50 text-rose-100 hover:bg-[#FF2A85]/20 hover:border-[#FF2A85]',
+    icon: 'text-[#FF2A85]', hint: 'text-rose-300/85', selected: 'ring-2 ring-[#FF2A85]',
+    picker: 'bg-rose-950/35 border-[#FF2A85]/45', pickerTitle: 'text-rose-200',
+    pickerBtn: 'border-[#FF2A85]/50 hover:bg-[#FF2A85]/20 focus-visible:ring-[#FF2A85]',
+    popupCard: 'bg-[#210918]/95 border-[#FF2A85]/65 shadow-[0_14px_38px_-10px_rgba(255,42,133,0.5)]',
+    popupBadge: 'bg-[#FF2A85]/20 border-[#FF2A85]/45 text-[#FF2A85]', popupTitle: 'text-[#FF2A85]', popupBar: 'bg-[#FF2A85]',
+  },
+  violet: {
+    button: 'bg-violet-500/15 border-violet-400/55 text-violet-100 hover:bg-violet-500/25 hover:border-violet-300',
+    icon: 'text-violet-300', hint: 'text-violet-300/85', selected: 'ring-2 ring-violet-300',
+    picker: 'bg-violet-950/40 border-violet-400/45', pickerTitle: 'text-violet-200',
+    pickerBtn: 'border-violet-400/50 hover:bg-violet-500/25 focus-visible:ring-violet-300',
+    popupCard: 'bg-[#170E2E]/95 border-violet-400/70 shadow-[0_14px_38px_-10px_rgba(167,139,250,0.52)]',
+    popupBadge: 'bg-violet-500/22 border-violet-400/50 text-violet-200', popupTitle: 'text-violet-200', popupBar: 'bg-violet-400',
+  },
+  sky: {
+    button: 'bg-sky-500/12 border-sky-400/50 text-sky-100 hover:bg-sky-500/20 hover:border-sky-300',
+    icon: 'text-sky-300', hint: 'text-sky-300/85', selected: 'ring-2 ring-sky-300',
+    picker: 'bg-sky-950/35 border-sky-400/45', pickerTitle: 'text-sky-200',
+    pickerBtn: 'border-sky-400/50 hover:bg-sky-500/20 focus-visible:ring-sky-300',
+    popupCard: 'bg-[#081729]/95 border-sky-400/65 shadow-[0_14px_38px_-10px_rgba(56,189,248,0.48)]',
+    popupBadge: 'bg-sky-500/20 border-sky-400/45 text-sky-300', popupTitle: 'text-sky-300', popupBar: 'bg-sky-400',
+  },
+  orange: {
+    button: 'bg-orange-500/14 border-orange-400/55 text-orange-100 hover:bg-orange-500/24 hover:border-orange-300',
+    icon: 'text-orange-300', hint: 'text-orange-300/85', selected: 'ring-2 ring-orange-300',
+    picker: 'bg-orange-950/40 border-orange-400/45', pickerTitle: 'text-orange-200',
+    pickerBtn: 'border-orange-400/50 hover:bg-orange-500/25 focus-visible:ring-orange-300',
+    popupCard: 'bg-[#261108]/95 border-orange-400/70 shadow-[0_14px_38px_-10px_rgba(249,115,22,0.52)]',
+    popupBadge: 'bg-orange-500/22 border-orange-400/50 text-orange-300', popupTitle: 'text-orange-300', popupBar: 'bg-orange-400',
+  },
+  fuchsia: {
+    button: 'bg-fuchsia-500/14 border-fuchsia-400/55 text-fuchsia-100 hover:bg-fuchsia-500/24 hover:border-fuchsia-300',
+    icon: 'text-fuchsia-300', hint: 'text-fuchsia-300/85', selected: 'ring-2 ring-fuchsia-300',
+    picker: 'bg-fuchsia-950/40 border-fuchsia-400/45', pickerTitle: 'text-fuchsia-200',
+    pickerBtn: 'border-fuchsia-400/50 hover:bg-fuchsia-500/25 focus-visible:ring-fuchsia-300',
+    popupCard: 'bg-[#230B29]/95 border-fuchsia-400/70 shadow-[0_14px_38px_-10px_rgba(232,121,249,0.52)]',
+    popupBadge: 'bg-fuchsia-500/22 border-fuchsia-400/50 text-fuchsia-300', popupTitle: 'text-fuchsia-300', popupBar: 'bg-fuchsia-400',
+  },
+  indigo: {
+    button: 'bg-indigo-500/14 border-indigo-400/55 text-indigo-100 hover:bg-indigo-500/24 hover:border-indigo-300',
+    icon: 'text-indigo-300', hint: 'text-indigo-300/85', selected: 'ring-2 ring-indigo-300',
+    picker: 'bg-indigo-950/40 border-indigo-400/45', pickerTitle: 'text-indigo-200',
+    pickerBtn: 'border-indigo-400/50 hover:bg-indigo-500/25 focus-visible:ring-indigo-300',
+    popupCard: 'bg-[#0E1230]/95 border-indigo-400/70 shadow-[0_14px_38px_-10px_rgba(129,140,248,0.5)]',
+    popupBadge: 'bg-indigo-500/22 border-indigo-400/50 text-indigo-200', popupTitle: 'text-indigo-200', popupBar: 'bg-indigo-400',
+  },
+  teal: {
+    button: 'bg-teal-500/14 border-teal-400/55 text-teal-100 hover:bg-teal-500/24 hover:border-teal-300',
+    icon: 'text-teal-300', hint: 'text-teal-300/85', selected: 'ring-2 ring-teal-300',
+    picker: 'bg-teal-950/40 border-teal-400/45', pickerTitle: 'text-teal-200',
+    pickerBtn: 'border-teal-400/50 hover:bg-teal-500/25 focus-visible:ring-teal-300',
+    popupCard: 'bg-[#061C1D]/95 border-teal-400/70 shadow-[0_14px_38px_-10px_rgba(45,212,191,0.5)]',
+    popupBadge: 'bg-teal-500/22 border-teal-400/50 text-teal-200', popupTitle: 'text-teal-200', popupBar: 'bg-teal-400',
+  },
+  amber: {
+    button: 'bg-amber-400/12 border-amber-400/55 text-amber-100 hover:bg-amber-400/20 hover:border-amber-300',
+    icon: 'text-amber-300', hint: 'text-amber-300/85', selected: 'ring-2 ring-amber-300',
+    picker: 'bg-amber-950/40 border-amber-400/45', pickerTitle: 'text-amber-200',
+    pickerBtn: 'border-amber-400/50 hover:bg-amber-500/25 focus-visible:ring-amber-300',
+    popupCard: 'bg-[#211706]/95 border-amber-400/70 shadow-[0_14px_38px_-10px_rgba(251,191,36,0.5)]',
+    popupBadge: 'bg-amber-400/20 border-amber-400/50 text-amber-300', popupTitle: 'text-amber-300', popupBar: 'bg-amber-400',
+  },
+};
+
+function getTargetPickerHeading(type: JokerType): string {
+  switch (type) {
+    case 'double_turn': return 'Wer muss 2× antworten?';
+    case 'hot_potato': return 'Wem wirfst du den Zug zu?';
+    case 'time_pressure': return 'Wer bekommt −3 Sek.?';
+    case 'point_steal': return 'Wem klaust du bis zu 300 m?';
+    default: return 'Ziel wählen:';
   }
 }
 
@@ -165,7 +234,6 @@ export const GameArena: React.FC<GameArenaProps> = ({
   room,
   transport,
   liveTypingPreview,
-  reactions,
   playerColor,
   playerAvatar,
   serverOffsetMs,
@@ -190,10 +258,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isShaking, setIsShaking] = useState(false);
-  const [selectedDoubleTurnJokerId, setSelectedDoubleTurnJokerId] = useState<string | null>(null);
+  const [selectedTargetJokerId, setSelectedTargetJokerId] = useState<string | null>(null);
   const [pendingWord, setPendingWord] = useState<string | null>(null);
   const [localRejection, setLocalRejection] = useState<string | null>(null);
   const [scorePopup, setScorePopup] = useState<ScorePopupState | null>(null);
+  const [jokerPopup, setJokerPopup] = useState<JokerPopupState | null>(null);
   const [heartBreakId, setHeartBreakId] = useState<number | null>(null);
   const [krillionBurstKey, setKrillionBurstKey] = useState<number | null>(null);
   const [victoryBurstKey, setVictoryBurstKey] = useState<number | null>(null);
@@ -202,8 +271,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const shakeTimerRef = useRef<number | null>(null);
   const pendingWordTimerRef = useRef<number | null>(null);
   const scorePopupTimerRef = useRef<number | null>(null);
+  const jokerPopupTimerRef = useRef<number | null>(null);
+  const jokerPopupSeqRef = useRef<number>(1);
   const heartBreakTimerRef = useRef<number | null>(null);
-  const lastReactionSentAtRef = useRef<number>(0);
+  const prevExtraTurnsRef = useRef<number>(me?.extraTurnsOwed ?? 0);
+  const prevTimePenaltyRef = useRef<number>(me?.timePenaltyMs ?? 0);
   const prevPhaseForBurstRef = useRef<string>(room.phase);
   const lastTickSecRef = useRef<number | null>(null);
   const prevTurnNumberRef = useRef<number>(0);
@@ -215,6 +287,18 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const typingLastSentTextRef = useRef<string>('');
   const typingPendingTextRef = useRef<string | null>(null);
 
+  const showJokerPopup = (jokerType: JokerType, title: string, subtitle: string, durationMs = 1750) => {
+    const def = JOKER_CATALOG[jokerType];
+    if (!def) return;
+    if (jokerPopupTimerRef.current !== null) window.clearTimeout(jokerPopupTimerRef.current);
+    const id = jokerPopupSeqRef.current++;
+    setJokerPopup({ id, jokerType, title, subtitle, accent: def.accent, durationMs });
+    jokerPopupTimerRef.current = window.setTimeout(() => {
+      jokerPopupTimerRef.current = null;
+      setJokerPopup((cur) => (cur?.id === id ? null : cur));
+    }, durationMs);
+  };
+
   useEffect(() => {
     if (me?.name) setNameEdit(me.name);
   }, [me?.name]);
@@ -224,6 +308,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
       prevTurnNumberRef.current = 0;
       prevEventIdRef.current = 0;
       lastTickSecRef.current = null;
+      prevExtraTurnsRef.current = 0;
+      prevTimePenaltyRef.current = 0;
+      setJokerPopup(null);
     }
   }, [room.phase, room.code]);
 
@@ -231,6 +318,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
     prevTurnNumberRef.current = 0;
     prevEventIdRef.current = 0;
     lastTickSecRef.current = null;
+    prevExtraTurnsRef.current = 0;
+    prevTimePenaltyRef.current = 0;
+    setJokerPopup(null);
   }, [room.code]);
 
   // Smooth 50ms timer tick for live turn bar
@@ -304,6 +394,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
       if (pendingWordTimerRef.current !== null) window.clearTimeout(pendingWordTimerRef.current);
       if (scorePopupTimerRef.current !== null) window.clearTimeout(scorePopupTimerRef.current);
+      if (jokerPopupTimerRef.current !== null) window.clearTimeout(jokerPopupTimerRef.current);
       if (heartBreakTimerRef.current !== null) window.clearTimeout(heartBreakTimerRef.current);
       cancelTypingThrottle();
     };
@@ -317,6 +408,23 @@ export const GameArena: React.FC<GameArenaProps> = ({
       setVictoryBurstKey((n) => (n ?? 0) + 1);
     }
   }, [room.phase]);
+
+  // Brief non-blocking reminder when a queued double-turn or time-pressure triggers on my turn
+  useEffect(() => {
+    const curExtra = me?.extraTurnsOwed ?? 0;
+    const curPenalty = me?.timePenaltyMs ?? 0;
+    const prevExtra = prevExtraTurnsRef.current;
+    const prevPenalty = prevTimePenaltyRef.current;
+    prevExtraTurnsRef.current = curExtra;
+    prevTimePenaltyRef.current = curPenalty;
+
+    if (room.phase !== 'PLAYING' || !isMyTurn || !me) return;
+    if (prevExtra > 0 && curExtra === 0) {
+      showJokerPopup('double_turn', 'NOCHMAL DRAN!', 'Doppelzug – 2. Antwort!', 1750);
+    } else if (prevPenalty > 0 && curPenalty === 0) {
+      showJokerPopup('time_pressure', '−3 SEK. ZEITDRUCK!', 'Kürzerer Zug – schnell tippen!', 1750);
+    }
+  }, [me?.extraTurnsOwed, me?.timePenaltyMs, isMyTurn, room.phase, room.turnNumber]);
 
   // Sound + visual feedback on turn events (accepted popup, krillion confetti, life lost, joker)
   useEffect(() => {
@@ -345,8 +453,43 @@ export const GameArena: React.FC<GameArenaProps> = ({
       heartBreakTimerRef.current = window.setTimeout(() => setHeartBreakId(null), 1200);
     } else if (ev.type === 'joker_used') {
       soundFX.playJokerUse();
+      const jt = ev.jokerType;
+      if (!jt) return;
+      const isTarget = ev.targetPlayerId === room.myPlayerId && ev.playerId !== room.myPlayerId;
+      const isActor = ev.playerId === room.myPlayerId;
+      if (isTarget) {
+        if (jt === 'double_turn') {
+          showJokerPopup(jt, 'DOPPELZUG!', `${ev.playerName}: Du musst 2× antworten!`, 1850);
+        } else if (jt === 'hot_potato') {
+          showJokerPopup(jt, 'HEISSE KARTOFFEL!', `${ev.playerName} wirft dir den Zug zu – los!`, 1850);
+        } else if (jt === 'time_pressure') {
+          showJokerPopup(jt, 'ZEITDRUCK! −3 SEK.', `${ev.playerName} zieht dir 3 Sekunden ab!`, 1850);
+        } else if (jt === 'point_steal') {
+          const stolen = (ev.stolenMeters ?? 300).toLocaleString('de-DE');
+          showJokerPopup(jt, `TIEFENRAUB! −${stolen} m`, `${ev.playerName} klaut dir Tiefe!`, 1750);
+        } else if (jt === 'skip_pass') {
+          showJokerPopup(jt, 'WEITERGEGEBEN!', `${ev.playerName} gibt den Zug an dich ab!`, 1650);
+        }
+      } else if (jt === 'swap_prompt') {
+        showJokerPopup(jt, 'NEUE FRAGE!', `${ev.playerName} tauscht die Aufgabe!`, 1550);
+      } else if (jt === 'reverse_order') {
+        showJokerPopup(jt, 'RICHTUNGSWECHSEL!', `${ev.playerName} dreht die Reihenfolge um!`, 1550);
+      } else if (isActor) {
+        if (jt === 'extra_time') {
+          showJokerPopup(jt, '+5 SEKUNDEN!', 'Timer verlängert – weiter geht’s!', 1350);
+        } else if (jt === 'double_points') {
+          showJokerPopup(jt, '2× TIEFE AKTIV!', 'Dein nächstes Wort zählt doppelt!', 1350);
+        } else if (jt === 'extra_life') {
+          showJokerPopup(jt, '+1 LEBEN!', 'Neues Herz erhalten!', 1350);
+        } else if (jt === 'safe_round') {
+          showJokerPopup(jt, 'RUNDE SICHER!', 'Du setzt diese Frage entspannt aus.', 1400);
+        } else if (jt === 'point_steal') {
+          const stolen = (ev.stolenMeters ?? 300).toLocaleString('de-DE');
+          showJokerPopup(jt, `TIEFENRAUB! +${stolen} m`, `Von ${ev.targetPlayerName ?? 'Gegner'} gemopst!`, 1450);
+        }
+      }
     }
-  }, [room.lastTurnEvent]);
+  }, [room.lastTurnEvent, room.myPlayerId]);
 
   // Notify + chime whenever a brand-new joker is earned during play
   useEffect(() => {
@@ -354,12 +497,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
     if (jokerRoomCodeRef.current !== room.code) {
       jokerRoomCodeRef.current = room.code;
       seenJokerIdsRef.current = new Set(jokers.map((j) => j.id));
-      setSelectedDoubleTurnJokerId(null);
+      setSelectedTargetJokerId(null);
       return;
     }
     if (room.phase === 'LOBBY' || room.phase === 'COUNTDOWN') {
       seenJokerIdsRef.current = new Set(jokers.map((j) => j.id));
-      setSelectedDoubleTurnJokerId(null);
+      setSelectedTargetJokerId(null);
       return;
     }
     if (seenJokerIdsRef.current === null) {
@@ -385,14 +528,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
     }
   }, [room.code, room.phase, room.myJokers, onNotify]);
 
-  // Close target picker if the selected double_turn joker was consumed or match paused
+  // Close target picker if the selected joker was consumed or match paused
   useEffect(() => {
-    if (!selectedDoubleTurnJokerId) return;
-    const stillOwned = (room.myJokers ?? []).some((j) => j.id === selectedDoubleTurnJokerId);
+    if (!selectedTargetJokerId) return;
+    const stillOwned = (room.myJokers ?? []).some((j) => j.id === selectedTargetJokerId);
     if (!stillOwned || room.phase !== 'PLAYING') {
-      setSelectedDoubleTurnJokerId(null);
+      setSelectedTargetJokerId(null);
     }
-  }, [selectedDoubleTurnJokerId, room.myJokers, room.phase]);
+  }, [selectedTargetJokerId, room.myJokers, room.phase]);
 
   const syncedNow = nowMs + serverOffsetMs;
   const activeEndsAt = room.turnEndsAt ?? room.roundEndsAt;
@@ -556,13 +699,20 @@ export const GameArena: React.FC<GameArenaProps> = ({
     inputRef.current?.focus();
   };
 
-  const eligibleDoubleTurnTargets = room.players.filter(
-    (p) =>
-      p.id !== room.myPlayerId &&
-      !p.eliminated &&
-      !p.isSafeThisRound &&
-      (p.extraTurnsOwed ?? 0) < 1
-  );
+  const eligiblePlayersCount = room.players.filter((p) => !p.eliminated && !p.isSafeThisRound).length;
+
+  const getEligibleJokerTargets = (jokerType: JokerType): PlayerInfo[] =>
+    room.players.filter((p) => {
+      if (p.id === room.myPlayerId || p.eliminated) return false;
+      if (jokerType !== 'point_steal' && p.isSafeThisRound) return false;
+      if (jokerType === 'double_turn' && (p.extraTurnsOwed ?? 0) >= 1) return false;
+      if (jokerType === 'time_pressure') {
+        if (p.id === room.activePlayerId && remainingMs <= MIN_TURN_AFTER_PENALTY_MS) return false;
+        if (p.id !== room.activePlayerId && (p.timePenaltyMs ?? 0) > 0) return false;
+      }
+      if (jokerType === 'point_steal' && p.score <= 0) return false;
+      return true;
+    });
 
   const getJokerDisabledReason = (joker: PlayerJoker): string | null => {
     if (room.phase !== 'PLAYING') return 'Pausiert';
@@ -572,39 +722,42 @@ export const GameArena: React.FC<GameArenaProps> = ({
     if (joker.type === 'safe_round' && me?.isSafeThisRound) return 'Schon sicher';
     if (joker.type === 'extra_life' && (me?.lives ?? 0) >= MAX_PLAYER_LIVES) return 'Max. Leben';
     if (joker.type === 'double_points' && me?.doublePointsActive) return 'Aktiv';
-    if (joker.type === 'double_turn' && eligibleDoubleTurnTargets.length === 0) return 'Kein Ziel';
+    if (joker.type === 'reverse_order' && eligiblePlayersCount < 3) return 'Ab 3 Spielern';
+    if (joker.type === 'swap_prompt' && room.settings.totalRounds <= 1) return 'Keine weitere';
+    if (def.requiresTarget && getEligibleJokerTargets(joker.type).length === 0) {
+      return joker.type === 'point_steal' ? 'Keine Tiefe' : 'Kein Ziel';
+    }
     return null;
   };
 
   const handleJokerClick = (joker: PlayerJoker) => {
     if (getJokerDisabledReason(joker)) return;
-    if (joker.type === 'double_turn') {
-      if (eligibleDoubleTurnTargets.length === 1) {
-        setSelectedDoubleTurnJokerId(null);
-        onSendMessage({
-          type: 'use_joker',
-          jokerId: joker.id,
-          targetPlayerId: eligibleDoubleTurnTargets[0].id,
-        });
-        if (isMyTurn) inputRef.current?.focus();
+    const def = JOKER_CATALOG[joker.type];
+    if (def?.requiresTarget) {
+      const targets = getEligibleJokerTargets(joker.type);
+      if (targets.length === 1) {
+        setSelectedTargetJokerId(null);
+        onSendMessage({ type: 'use_joker', jokerId: joker.id, targetPlayerId: targets[0].id });
+        if (isMyTurn && joker.type !== 'hot_potato') inputRef.current?.focus();
       } else {
-        setSelectedDoubleTurnJokerId((prev) => (prev === joker.id ? null : joker.id));
+        setSelectedTargetJokerId((prev) => (prev === joker.id ? null : joker.id));
       }
       return;
     }
-    setSelectedDoubleTurnJokerId(null);
+    setSelectedTargetJokerId(null);
     onSendMessage({ type: 'use_joker', jokerId: joker.id });
     if (isMyTurn && joker.type !== 'skip_pass' && joker.type !== 'safe_round') {
       inputRef.current?.focus();
     }
   };
 
-  const handleConfirmDoubleTurnTarget = (targetPlayerId: string) => {
-    if (!selectedDoubleTurnJokerId) return;
-    const jokerId = selectedDoubleTurnJokerId;
-    setSelectedDoubleTurnJokerId(null);
+  const handleConfirmJokerTarget = (targetPlayerId: string) => {
+    if (!selectedTargetJokerId) return;
+    const joker = myJokers.find((j) => j.id === selectedTargetJokerId);
+    const jokerId = selectedTargetJokerId;
+    setSelectedTargetJokerId(null);
     onSendMessage({ type: 'use_joker', jokerId, targetPlayerId });
-    if (isMyTurn) inputRef.current?.focus();
+    if (isMyTurn && joker?.type !== 'hot_potato') inputRef.current?.focus();
   };
 
   const handleNameSave = (e: React.FormEvent) => {
@@ -623,13 +776,6 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const handleSelectAvatar = (avatar: AvatarId) => {
     onUpdateProfile({ avatar });
     onSendMessage({ type: 'update_profile', avatar });
-  };
-
-  const handleSendReaction = (emoji: ReactionEmoji) => {
-    const now = Date.now();
-    if (now - lastReactionSentAtRef.current < REACTION_COOLDOWN_MS) return;
-    lastReactionSentAtRef.current = now;
-    onSendMessage({ type: 'send_reaction', emoji });
   };
 
   const handleUpdateSettings = (patch: Partial<RoomSettings>) => {
@@ -780,7 +926,13 @@ export const GameArena: React.FC<GameArenaProps> = ({
               {/* Compact 1-click Avatar & Color Picker */}
               <div className="rounded-xl bg-[#070B18] border border-slate-800/90 p-3 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-400">Dein Profil</span>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="font-semibold text-slate-400">Dein Profil</span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-200 font-medium">
+                      {AVATAR_LABELS[me?.avatar || playerAvatar || AVATAR_IDS[0]]}
+                    </span>
+                  </div>
                   <PlayerAvatar
                     name={me?.name || nameEdit || 'Du'}
                     color={me?.color || playerColor || '#00F5D4'}
@@ -789,8 +941,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     glow
                   />
                 </div>
-                <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Avatar wählen">
+                <div className="grid grid-cols-7 gap-1.5" role="group" aria-label="Avatar wählen">
                   {AVATAR_IDS.map((avatarId) => {
+                    const imgSrc = AVATAR_IMAGE_MAP[avatarId];
                     const Icon = AVATAR_ICON_MAP[avatarId];
                     const activeColor = me?.color || playerColor || '#00F5D4';
                     const isSelected = (me?.avatar || playerAvatar || AVATAR_IDS[0]) === avatarId;
@@ -802,22 +955,22 @@ export const GameArena: React.FC<GameArenaProps> = ({
                         aria-label={`Avatar: ${AVATAR_LABELS[avatarId]}`}
                         aria-pressed={isSelected}
                         onClick={() => handleSelectAvatar(avatarId)}
-                        className={`h-10 rounded-lg border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4] ${
+                        className={`h-10 rounded-lg border overflow-hidden flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4] ${
                           isSelected
                             ? 'bg-slate-900'
                             : 'bg-[#0B1022] border-slate-800 text-slate-400 hover:text-slate-100 hover:border-slate-700'
                         }`}
                         style={
                           isSelected
-                            ? {
-                                borderColor: activeColor,
-                                color: activeColor,
-                                backgroundColor: `${activeColor}1a`,
-                              }
+                            ? { borderColor: activeColor, color: activeColor, backgroundColor: `${activeColor}1a` }
                             : undefined
                         }
                       >
-                        <Icon className="w-4 h-4" />
+                        {imgSrc ? (
+                          <img src={imgSrc} alt="" className="w-full h-full object-cover" draggable={false} />
+                        ) : (
+                          Icon && <Icon className="w-4 h-4" />
+                        )}
                       </button>
                     );
                   })}
@@ -1241,9 +1394,71 @@ export const GameArena: React.FC<GameArenaProps> = ({
           : ''
       : '';
 
+  const selectedTargetJoker = selectedTargetJokerId
+    ? myJokers.find((j) => j.id === selectedTargetJokerId)
+    : undefined;
+  const selectedTargetList = selectedTargetJoker
+    ? getEligibleJokerTargets(selectedTargetJoker.type)
+    : [];
+  const selectedTargetStyles = selectedTargetJoker
+    ? JOKER_ACCENT_STYLES[JOKER_CATALOG[selectedTargetJoker.type].accent]
+    : null;
+  const activeJokerPopupStyles = jokerPopup ? JOKER_ACCENT_STYLES[jokerPopup.accent] : null;
+  const activePreviewChars = Array.from(activePreviewText);
+  const activePreviewPrefix = activePreviewChars.slice(0, -1).join('');
+  const activePreviewLastChar =
+    activePreviewChars.length > 0 ? activePreviewChars[activePreviewChars.length - 1] : '';
+  const isBubbleUrgent = remainingMs <= 3000;
+  const bubbleAccentColor = isFinalCheck
+    ? '#FFB703'
+    : isBubbleUrgent
+      ? '#FF2A85'
+      : activePlayer?.color || '#FF2A85';
+
   return (
     <div className="max-w-6xl mx-auto w-full flex flex-col gap-3.5 sm:gap-5">
       <ConfettiBurst triggerKey={krillionBurstKey} variant="krillion" />
+
+      {/* Brief non-blocking Joker Popup (never steals focus or blocks typing) */}
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        role="status"
+        className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-4 w-full max-w-md flex justify-center"
+      >
+        <AnimatePresence>
+          {jokerPopup && activeJokerPopupStyles && (
+            <motion.div
+              key={jokerPopup.id}
+              initial={{ opacity: 0, y: -22, scale: 0.9 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -14, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+              className={`pointer-events-none select-none relative overflow-hidden rounded-2xl border backdrop-blur-md px-4 py-3 flex items-center gap-3 max-w-full ${activeJokerPopupStyles.popupCard}`}
+            >
+              <div
+                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${activeJokerPopupStyles.popupBadge}`}
+              >
+                {renderJokerIcon(jokerPopup.jokerType, 'w-5 h-5')}
+              </div>
+              <div className="flex flex-col min-w-0 leading-tight pr-1">
+                <span
+                  className={`font-display text-sm sm:text-base font-extrabold tracking-wide truncate ${activeJokerPopupStyles.popupTitle}`}
+                >
+                  {jokerPopup.title}
+                </span>
+                <span className="text-xs sm:text-[13px] font-medium text-slate-100/95 truncate mt-0.5">
+                  {jokerPopup.subtitle}
+                </span>
+              </div>
+              <div
+                className={`absolute inset-x-0 bottom-0 h-[3px] animate-joker-bar ${activeJokerPopupStyles.popupBar}`}
+                style={{ '--joker-pop-ms': `${jokerPopup.durationMs}ms` } as React.CSSProperties}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
       {/* Compact Arcade HUD */}
       <div className="bg-[#0B1022]/90 border border-slate-800/90 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-semibold">
@@ -1394,19 +1609,57 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
               {/* Hearts + Streak + Status */}
               <div className="flex items-center justify-between gap-2 mt-2.5">
-                <div className="flex items-center gap-1">
-                  {Array.from({ length: p.maxLives }).map((_, i) => (
-                    <motion.span
-                      key={i}
-                      animate={{ scale: i < p.lives ? 1 : 0.72 }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 20 }}
-                      className={i < p.lives ? 'text-[#FF2A85]' : 'text-slate-700'}
+                <div className="flex items-center gap-1 min-w-0">
+                  {p.maxLives <= 5 ? (
+                    Array.from({ length: p.maxLives }).map((_, i) => (
+                      <motion.span
+                        key={i}
+                        animate={{ scale: i < p.lives ? 1 : 0.72 }}
+                        transition={{ type: 'spring', stiffness: 400, damping: 20 }}
+                        className={i < p.lives ? 'text-[#FF2A85]' : 'text-slate-700'}
+                      >
+                        <Heart className={`w-3.5 h-3.5 ${i < p.lives ? 'fill-current' : ''}`} />
+                      </motion.span>
+                    ))
+                  ) : (
+                    <div
+                      className="flex items-center gap-1.5 min-w-0"
+                      aria-label={`${p.lives} von ${p.maxLives} Leben`}
                     >
-                      <Heart className={`w-3.5 h-3.5 ${i < p.lives ? 'fill-current' : ''}`} />
-                    </motion.span>
-                  ))}
+                      <Heart
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          p.lives > 0 ? 'text-[#FF2A85] fill-current' : 'text-slate-700'
+                        }`}
+                      />
+                      <span
+                        className={`text-[11px] font-mono tabular-nums font-bold shrink-0 ${
+                          p.lives <= 1
+                            ? 'text-[#FF2A85]'
+                            : p.lives <= Math.ceil(p.maxLives / 3)
+                              ? 'text-amber-300'
+                              : 'text-slate-200'
+                        }`}
+                      >
+                        {p.lives}/{p.maxLives}
+                      </span>
+                      <div className="w-12 sm:w-16 h-1.5 rounded-full bg-slate-800 overflow-hidden shrink-0">
+                        <div
+                          className={`h-full origin-left transition-transform duration-200 ${
+                            p.lives <= 1
+                              ? 'bg-[#FF2A85]'
+                              : p.lives <= Math.ceil(p.maxLives / 3)
+                                ? 'bg-amber-400'
+                                : 'bg-[#FF2A85]'
+                          }`}
+                          style={{
+                            transform: `scaleX(${Math.max(0, Math.min(1, p.lives / p.maxLives))})`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                   {p.streak >= 2 && !p.eliminated && (
-                    <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300 font-mono tabular-nums">
+                    <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300 font-mono tabular-nums shrink-0">
                       <Flame className="w-3 h-3 fill-amber-400 text-amber-400" />
                       {p.streak}×
                     </span>
@@ -1447,12 +1700,15 @@ export const GameArena: React.FC<GameArenaProps> = ({
               </div>
 
               {isTurn && !isMe && activePreviewText.trim().length > 0 && (
-                <div className="mt-2 px-2.5 py-1 rounded-xl bg-[#0F1B33] border border-slate-700/80 flex items-center gap-1.5 text-[11px] text-slate-200 min-w-0">
+                <div
+                  className="mt-2 px-2.5 py-1 rounded-2xl rounded-bl-sm bg-[#0F1B33] border flex items-center gap-1.5 text-[11px] text-slate-100 min-w-0"
+                  style={{ borderColor: `${p.color}55` }}
+                >
                   <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
                     style={{ backgroundColor: p.color }}
                   />
-                  <span className="truncate font-mono">{activePreviewText}</span>
+                  <span className="truncate font-medium">{activePreviewText}</span>
                 </div>
               )}
 
@@ -1460,6 +1716,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 (p.isSafeThisRound ||
                   p.extraTurnsOwed > 0 ||
                   p.doublePointsActive ||
+                  (p.timePenaltyMs ?? 0) > 0 ||
                   (jokersEnabled && p.jokerCount > 0)) && (
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-2 pt-2 border-t border-slate-800/70 text-[10px] font-semibold">
                     {p.isSafeThisRound && (
@@ -1472,6 +1729,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       <span className="inline-flex items-center gap-1 text-violet-300">
                         <Repeat2 className="w-3 h-3 shrink-0" />
                         2× dran
+                      </span>
+                    )}
+                    {(p.timePenaltyMs ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1 text-fuchsia-300">
+                        <Hourglass className="w-3 h-3 shrink-0" />
+                        −3s
                       </span>
                     )}
                     {p.doublePointsActive && (
@@ -1556,38 +1819,6 @@ export const GameArena: React.FC<GameArenaProps> = ({
               </div>
             )}
 
-            {/* Floating live emoji reactions */}
-            {reactions.length > 0 && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
-              >
-                {reactions.map((rx, idx) => {
-                  const rightOffset = 14 + ((idx * 37) % 120);
-                  const drift = (idx % 2 === 0 ? 1 : -1) * (8 + ((idx * 7) % 16));
-                  return (
-                    <div
-                      key={rx.id}
-                      className="absolute bottom-6 inline-flex items-center gap-1.5 rounded-full bg-[#070B18]/85 border border-slate-700/80 px-2.5 py-1 shadow-lg animate-reaction-float"
-                      style={
-                        {
-                          right: `${rightOffset}px`,
-                          '--rx-drift': `${drift}px`,
-                        } as React.CSSProperties
-                      }
-                    >
-                      <span className="text-lg leading-none">{rx.emoji}</span>
-                      <span
-                        className="text-[11px] font-semibold max-w-[84px] truncate"
-                        style={{ color: rx.playerColor }}
-                      >
-                        {rx.playerName}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
             {/* Final-Check ("Nachziehen") Urgent Banner */}
             <AnimatePresence>
               {isFinalCheck && (
@@ -1909,91 +2140,175 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 )}
               </motion.form>
             ) : (
-              /* Live Thought Bubble ("Gedankenblase") while another player types */
-              <div className="flex flex-col gap-3">
+              /* Upgraded Live Thought Bubble ("Gedankenblase") while another player types */
+              <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-3 px-0.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
-                    <PlayerAvatar
-                      name={activePlayer?.name || '?'}
-                      color={activePlayer?.color || '#FF2A85'}
-                      avatar={activePlayer?.avatar}
-                      size="xs"
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0 animate-pulse"
+                      style={{ backgroundColor: bubbleAccentColor }}
                     />
-                    <span>
+                    <span className="truncate">
                       {activePlayer
                         ? isFinalCheck
                           ? `${activePlayer.name} muss noch nachziehen`
                           : activePreviewText.trim().length > 0
                             ? `${activePlayer.name} tippt...`
-                            : `${activePlayer.name} überlegt...`
+                            : isBubbleUrgent
+                              ? `${activePlayer.name} – wird knapp!`
+                              : `${activePlayer.name} überlegt...`
                         : 'Nächster Zug...'}
                     </span>
+                    {(activePlayer?.extraTurnsOwed ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-violet-300 shrink-0">
+                        <Repeat2 className="w-3 h-3" />
+                        2× dran
+                      </span>
+                    )}
                   </div>
-                  <span className="text-xs font-mono tabular-nums font-bold text-slate-400">
+                  <span
+                    className="text-xs font-mono tabular-nums font-extrabold shrink-0"
+                    style={{ color: isBubbleUrgent || isFinalCheck ? bubbleAccentColor : '#94A3B8' }}
+                  >
                     {remainingFormatted}s
                   </span>
                 </div>
 
-                <div className="flex items-end gap-2 sm:gap-3.5">
-                  <PlayerAvatar
-                    name={activePlayer?.name || '?'}
-                    color={activePlayer?.color || '#FF2A85'}
-                    avatar={activePlayer?.avatar}
-                    size="lg"
-                    glow
-                    className="border-2"
-                  />
-
-                  <div className="flex items-end gap-1 sm:gap-1.5 pb-1.5 shrink-0" aria-hidden="true">
-                    <span className="w-2 h-2 rounded-full bg-[#101A33] border border-slate-500/80 animate-thought-bob" />
-                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#101A33] border border-slate-500/80 mb-1 animate-thought-bob-delayed-1" />
-                    <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#101A33] border border-slate-500/80 mb-2 animate-thought-bob-delayed-2" />
+                <div className="flex items-end gap-2.5 sm:gap-4 pt-3 pb-0.5 overflow-visible">
+                  <div className="relative shrink-0 mb-0.5">
+                    <div
+                      aria-hidden="true"
+                      className="absolute -inset-1 rounded-2xl blur-md opacity-45 pointer-events-none transition-colors duration-200"
+                      style={{ backgroundColor: bubbleAccentColor }}
+                    />
+                    <PlayerAvatar
+                      name={activePlayer?.name || '?'}
+                      color={activePlayer?.color || '#FF2A85'}
+                      avatar={activePlayer?.avatar}
+                      size="lg"
+                      glow
+                      className="relative border-2"
+                    />
                   </div>
 
+                  {/* Escalating glossy thought-bubble pearls */}
+                  <div className="flex items-end gap-1.5 sm:gap-2 pb-2 shrink-0" aria-hidden="true">
+                    <span
+                      className="relative w-2.5 h-2.5 rounded-full bg-[#132244] border animate-thought-bob shadow-sm"
+                      style={{ borderColor: `${bubbleAccentColor}88` }}
+                    >
+                      <span className="absolute top-[1.5px] left-[2px] w-1 h-1 rounded-full bg-white/45" />
+                    </span>
+                    <span
+                      className="relative w-3.5 h-3.5 rounded-full bg-[#132244] border mb-1.5 animate-thought-bob-delayed-1 shadow-sm"
+                      style={{ borderColor: `${bubbleAccentColor}99` }}
+                    >
+                      <span className="absolute top-[2px] left-[2.5px] w-1 h-1 rounded-full bg-white/45" />
+                    </span>
+                    <span
+                      className="relative w-4 h-4 sm:w-[18px] sm:h-[18px] rounded-full bg-[#15264A] border mb-3 animate-thought-bob-delayed-2 shadow-sm"
+                      style={{ borderColor: `${bubbleAccentColor}aa` }}
+                    >
+                      <span className="absolute top-[2.5px] left-[3px] w-1.5 h-1 rounded-full bg-white/45 -rotate-12" />
+                    </span>
+                  </div>
+
+                  {/* Layered cloud-like deep-sea thought bubble */}
                   <div
-                    className="flex-1 min-w-0 min-h-[58px] rounded-[28px] rounded-bl-[10px] bg-[#101A33] border-2 px-4 sm:px-5 py-3 flex items-center shadow-[0_12px_28px_-14px_rgba(0,0,0,0.75)]"
-                    style={{
-                      borderColor: activePlayer?.color
-                        ? `${activePlayer.color}88`
-                        : 'rgba(255,42,133,0.55)',
-                    }}
+                    className="relative flex-1 min-w-0"
                     aria-live="polite"
                     aria-label={
                       activePlayer ? `Gedankenblase von ${activePlayer.name}` : 'Gedankenblase'
                     }
                   >
-                    {activePreviewText.length > 0 ? (
-                      <p className="text-lg sm:text-xl font-bold text-slate-50 break-words leading-snug tracking-wide">
-                        <span>{activePreviewText}</span>
-                        <span
-                          aria-hidden="true"
-                          className="inline-block w-[2px] h-5 bg-[#00F5D4] ml-0.5 align-middle animate-cursor-blink"
-                        />
-                      </p>
-                    ) : (
-                      <p className="text-sm sm:text-base italic text-slate-400">
-                        {(activePlayer?.wrongAttemptsThisRound ?? 0) > 0
-                          ? 'hmm, nochmal überlegen...'
-                          : 'grübelt noch...'}
-                      </p>
-                    )}
-                  </div>
-                </div>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-2.5 left-6 w-12 h-6 rounded-t-full bg-[#132347] border-t-2 border-l-2 border-r-2"
+                      style={{ borderColor: `${bubbleAccentColor}88` }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-3.5 left-16 sm:left-20 w-16 h-7 rounded-t-full bg-[#132347] border-t-2 border-l-2 border-r-2"
+                      style={{ borderColor: `${bubbleAccentColor}88` }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none hidden sm:block absolute -top-2.5 left-36 w-12 h-6 rounded-t-full bg-[#132347] border-t-2 border-l-2 border-r-2"
+                      style={{ borderColor: `${bubbleAccentColor}88` }}
+                    />
 
-                {/* Live emoji reaction strip while watching another player */}
-                <div className="flex items-center gap-1.5 pt-0.5" role="group" aria-label="Reaktion senden">
-                  <span className="text-[11px] text-slate-500 mr-1 hidden sm:inline">Reaktion:</span>
-                  {REACTION_EMOJIS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      aria-label={`Reaktion senden: ${emoji}`}
-                      onClick={() => handleSendReaction(emoji)}
-                      className="min-w-[44px] min-h-[44px] rounded-xl bg-[#070B18] border border-slate-800 hover:border-slate-600 hover:bg-slate-900 active:scale-95 text-lg flex items-center justify-center transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5D4]"
+                    <div
+                      className="relative min-h-[68px] sm:min-h-[76px] rounded-[30px] rounded-bl-[14px] border-2 px-5 sm:px-6 py-3.5 flex items-center justify-between gap-3 transition-all duration-200 overflow-hidden"
+                      style={{
+                        backgroundImage:
+                          'radial-gradient(ellipse 85% 90% at 18% 0%, rgba(148, 197, 255, 0.14), transparent 65%), linear-gradient(180deg, #132347 0%, #0D1833 100%)',
+                        borderColor: `${bubbleAccentColor}99`,
+                        boxShadow: `0 16px 34px -16px ${bubbleAccentColor}66, inset 0 1px 0 rgba(255,255,255,0.12)`,
+                      }}
                     >
-                      {emoji}
-                    </button>
-                  ))}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-0 left-5 w-44 h-2 bg-[#132347]/70 blur-[1px]"
+                      />
+
+                      {activePreviewText.length > 0 ? (
+                        <p className="relative z-10 text-xl sm:text-2xl font-display font-extrabold text-slate-50 break-words leading-snug tracking-wide min-w-0">
+                          <span>{activePreviewPrefix}</span>
+                          {activePreviewLastChar && (
+                            <motion.span
+                              key={`${activePreviewChars.length}-${activePreviewLastChar}`}
+                              initial={{ opacity: 0.4, scale: 1.28, y: 3 }}
+                              animate={{ opacity: 1, scale: 1, y: 0 }}
+                              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                              className="inline-block whitespace-pre"
+                              style={{ color: bubbleAccentColor }}
+                            >
+                              {activePreviewLastChar}
+                            </motion.span>
+                          )}
+                          <span
+                            aria-hidden="true"
+                            className="inline-block w-[2.5px] h-6 ml-0.5 align-middle rounded-full animate-cursor-blink"
+                            style={{ backgroundColor: bubbleAccentColor }}
+                          />
+                        </p>
+                      ) : (
+                        <div className="relative z-10 flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
+                            <span
+                              className="w-2 h-2 rounded-full animate-thought-dot"
+                              style={{ backgroundColor: bubbleAccentColor, animationDelay: '0ms' }}
+                            />
+                            <span
+                              className="w-2 h-2 rounded-full animate-thought-dot"
+                              style={{ backgroundColor: bubbleAccentColor, animationDelay: '160ms' }}
+                            />
+                            <span
+                              className="w-2 h-2 rounded-full animate-thought-dot"
+                              style={{ backgroundColor: bubbleAccentColor, animationDelay: '320ms' }}
+                            />
+                          </div>
+                          <p className="text-sm sm:text-base italic text-slate-300/90 truncate">
+                            {remainingMs <= 2500
+                              ? 'oh oh, gleich läuft die Zeit ab!'
+                              : isFinalCheck
+                                ? 'sucht fieberhaft nach einem letzten Wort...'
+                                : (activePlayer?.wrongAttemptsThisRound ?? 0) >= 2
+                                  ? 'hmm, nächster Versuch...'
+                                  : (activePlayer?.wrongAttemptsThisRound ?? 0) === 1
+                                    ? 'knapp daneben – grübelt weiter...'
+                                    : 'grübelt noch...'}
+                          </p>
+                        </div>
+                      )}
+
+                      {activePreviewText.trim().length > 0 && (
+                        <span className="relative z-10 hidden sm:inline text-[11px] font-mono tabular-nums text-slate-400/80 shrink-0 self-end">
+                          {activePreviewText.trim().length}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -2014,7 +2329,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
                     {(me?.doublePointsActive ||
                       me?.isSafeThisRound ||
-                      (me?.extraTurnsOwed ?? 0) > 0) && (
+                      (me?.extraTurnsOwed ?? 0) > 0 ||
+                      (me?.timePenaltyMs ?? 0) > 0) && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold">
                         {me?.doublePointsActive && (
                           <span className="inline-flex items-center gap-1 text-amber-300">
@@ -2034,6 +2350,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
                             Du musst 2× antworten
                           </span>
                         )}
+                        {(me?.timePenaltyMs ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-1 text-fuchsia-300">
+                            <Hourglass className="w-3 h-3" />
+                            −3s im nächsten Zug
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2049,8 +2371,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
                         if (!def) return null;
                         const disabledReason = getJokerDisabledReason(joker);
                         const isDisabled = Boolean(disabledReason);
-                        const isSelected = selectedDoubleTurnJokerId === joker.id;
-                        const styles = getJokerAccentClasses(def.accent);
+                        const isSelected = selectedTargetJokerId === joker.id;
+                        const styles = JOKER_ACCENT_STYLES[def.accent];
 
                         return (
                           <button
@@ -2087,33 +2409,40 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     </div>
                   )}
 
-                  {selectedDoubleTurnJokerId && eligibleDoubleTurnTargets.length > 0 && (
+                  {selectedTargetJoker && selectedTargetStyles && selectedTargetList.length > 0 && (
                     <div
                       onKeyDown={(e) => {
-                        if (e.key === 'Escape') setSelectedDoubleTurnJokerId(null);
+                        if (e.key === 'Escape') setSelectedTargetJokerId(null);
                       }}
-                      className="rounded-xl bg-violet-950/40 border border-violet-400/40 px-3.5 py-2.5 flex flex-wrap items-center gap-2"
+                      className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center gap-2 ${selectedTargetStyles.picker}`}
                     >
-                      <span className="text-xs font-semibold text-violet-200 mr-1">
-                        Wer muss 2× antworten?
+                      <span className={`text-xs font-semibold mr-1 ${selectedTargetStyles.pickerTitle}`}>
+                        {getTargetPickerHeading(selectedTargetJoker.type)}
                       </span>
-                      {eligibleDoubleTurnTargets.map((target) => (
+                      {selectedTargetList.map((target) => (
                         <button
                           key={target.id}
                           type="button"
-                          onClick={() => handleConfirmDoubleTurnTarget(target.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1022] border border-violet-400/50 hover:bg-violet-500/25 text-xs font-bold text-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+                          onClick={() => handleConfirmJokerTarget(target.id)}
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0B1022] border text-xs font-bold text-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 ${selectedTargetStyles.pickerBtn}`}
                         >
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: target.color }}
+                          <PlayerAvatar
+                            name={target.name}
+                            color={target.color}
+                            avatar={target.avatar}
+                            size="xs"
                           />
                           <span>{target.name}</span>
+                          {selectedTargetJoker.type === 'point_steal' && (
+                            <span className="text-[10px] font-mono tabular-nums text-amber-300/90">
+                              {target.depthMeters.toLocaleString('de-DE')} m
+                            </span>
+                          )}
                         </button>
                       ))}
                       <button
                         type="button"
-                        onClick={() => setSelectedDoubleTurnJokerId(null)}
+                        onClick={() => setSelectedTargetJokerId(null)}
                         className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-slate-400 hover:text-slate-100 transition-colors"
                       >
                         <X className="w-3.5 h-3.5" />

@@ -20,7 +20,7 @@ interface LobbySettingsPanelProps {
 }
 
 const TURN_SEC_OPTIONS = [5, 8, 10, 12, 15, 20];
-const LIVES_OPTIONS = [1, 2, 3, 4, 5];
+const LIVES_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const ROUND_OPTIONS = [10, 15, 20, 30, 50];
 const TARGET_DEPTH_OPTIONS = [
   { value: 5000, label: '5k' },
@@ -159,7 +159,12 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
 
         {/* Starting Lives */}
         <div className="flex flex-col gap-2">
-          <label className="text-xs font-semibold text-slate-300">Leben pro Spieler</label>
+          <div className="flex items-center justify-between text-xs">
+            <label className="font-semibold text-slate-300">Leben pro Spieler</label>
+            <span className="font-mono tabular-nums text-[#FF2A85] font-bold">
+              {settings.startingLives}/10
+            </span>
+          </div>
           <div className="grid grid-cols-5 gap-1.5">
             {LIVES_OPTIONS.map((lives) => (
               <button

@@ -4,7 +4,6 @@ import {
   PLAYER_COLORS,
   type AvatarId,
   type ClientToServerMessage,
-  type ReactionEvent,
   type RoomSettings,
   type RoomStatePayload,
   type ServerToClientMessage,
@@ -112,7 +111,6 @@ export function useGameSocket() {
   const [reconnecting, setReconnecting] = useState(false);
   const [roomState, setRoomState] = useState<RoomStatePayload | null>(null);
   const [liveTypingPreview, setLiveTypingPreview] = useState<TypingPreviewState | null>(null);
-  const [reactions, setReactions] = useState<ReactionEvent[]>([]);
   const [lastWordFeedback, setLastWordFeedback] = useState<WordValidationResult | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
@@ -139,9 +137,6 @@ export function useGameSocket() {
   const sessionEpochRef = useRef(1);
   const prevPhaseRef = useRef<string | null>(null);
   const prevTurnNumberRef = useRef<number | null>(null);
-  const seenReactionIdsRef = useRef<Set<string>>(new Set());
-  const reactionTimersRef = useRef<Set<number>>(new Set());
-  const lastReactionAtRef = useRef<number>(0);
   const lastAppliedVersionRef = useRef<{
     code: string;
     version: number;
@@ -166,43 +161,6 @@ export function useGameSocket() {
     setLiveTypingPreview(next);
   }, []);
 
-  const clearReactions = useCallback(() => {
-    for (const t of reactionTimersRef.current) {
-      window.clearTimeout(t);
-    }
-    reactionTimersRef.current.clear();
-    seenReactionIdsRef.current.clear();
-    lastReactionAtRef.current = 0;
-    setReactions([]);
-  }, []);
-
-  const ingestReactions = useCallback((incoming: ReactionEvent[]) => {
-    if (!Array.isArray(incoming) || incoming.length === 0) return;
-    const seen = seenReactionIdsRef.current;
-    const fresh: ReactionEvent[] = [];
-    for (const item of incoming) {
-      if (!item || !item.id || seen.has(item.id)) continue;
-      seen.add(item.id);
-      if (item.createdAt > lastReactionAtRef.current) {
-        lastReactionAtRef.current = item.createdAt;
-      }
-      fresh.push(item);
-    }
-    if (seen.size > 64) {
-      const keep = Array.from(seen).slice(-32);
-      seenReactionIdsRef.current = new Set(keep);
-    }
-    if (fresh.length === 0) return;
-    setReactions((prev) => [...prev, ...fresh].slice(-10));
-    for (const item of fresh) {
-      const timer = window.setTimeout(() => {
-        reactionTimersRef.current.delete(timer);
-        setReactions((prev) => prev.filter((r) => r.id !== item.id));
-      }, 3800);
-      reactionTimersRef.current.add(timer);
-    }
-  }, []);
-
   const clearActiveRoomSession = useCallback(() => {
     sessionEpochRef.current += 1;
     activeRoomCodeRef.current = null;
@@ -216,8 +174,7 @@ export function useGameSocket() {
     setRoomState(null);
     setLastWordFeedback(null);
     updateLiveTyping(null);
-    clearReactions();
-  }, [clearReactions, updateLiveTyping]);
+  }, [updateLiveTyping]);
 
   const applyRoomStateUpdate = useCallback(
     (nextState: RoomStatePayload, forceAcceptVersion = false) => {
@@ -300,13 +257,9 @@ export function useGameSocket() {
         }
       }
 
-      if (Array.isArray(nextState.recentReactions) && nextState.recentReactions.length > 0) {
-        ingestReactions(nextState.recentReactions);
-      }
-
       setRoomState(nextState);
     },
-    [ingestReactions, updateLiveTyping]
+    [updateLiveTyping]
   );
 
   const applyWordFeedback = useCallback((result: WordValidationResult) => {
@@ -525,10 +478,6 @@ export function useGameSocket() {
           }
           return;
         }
-        if (msg.type === 'reaction') {
-          if (msg.reaction) ingestReactions([msg.reaction]);
-          return;
-        }
         if (msg.type === 'word_feedback') {
           applyWordFeedback(msg.result);
           return;
@@ -608,7 +557,6 @@ export function useGameSocket() {
     applyRoomStateUpdate,
     applyWordFeedback,
     clearActiveRoomSession,
-    ingestReactions,
     playerToken,
     pushToast,
     switchToHttpMode,
@@ -656,10 +604,6 @@ export function useGameSocket() {
       if (reconnectBannerTimerRef.current) window.clearTimeout(reconnectBannerTimerRef.current);
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       if (pingTimerRef.current) window.clearInterval(pingTimerRef.current);
-      for (const t of reactionTimersRef.current) {
-        window.clearTimeout(t);
-      }
-      reactionTimersRef.current.clear();
       if (wsRef.current) {
         wsRef.current.onclose = null;
         wsRef.current.close();
@@ -688,7 +632,6 @@ export function useGameSocket() {
             ? lastApplied.version
             : 0;
         const typingAt = liveTypingRef.current?.updatedAt ?? 0;
-        const reactionAt = lastReactionAtRef.current;
         const query = new URLSearchParams({
           code: requestCode,
           playerId: playerToken,
@@ -696,7 +639,6 @@ export function useGameSocket() {
         if (sinceVersion > 0) {
           query.set('sinceVersion', String(sinceVersion));
           query.set('typingAt', String(typingAt));
-          query.set('reactionAt', String(reactionAt));
         }
         const res = await fetch(apiUrl(`/api/game?${query.toString()}`), { cache: 'no-store' });
         if (sessionEpochRef.current !== epoch || activeRoomCodeRef.current !== requestCode) {
@@ -806,7 +748,7 @@ export function useGameSocket() {
         if (!isJoinOrCreate && requestCode && activeRoomCodeRef.current !== requestCode) return;
 
         if (res.status === 429) {
-          if (actionType !== 'sync_state' && actionType !== 'send_reaction') {
+          if (actionType !== 'sync_state') {
             pushToast(data?.error || 'Zu viele Anfragen – bitte kurz warten.', 'warning');
           }
           return;
@@ -969,7 +911,6 @@ export function useGameSocket() {
     reconnecting,
     roomState,
     liveTypingPreview,
-    reactions,
     lastWordFeedback,
     setLastWordFeedback,
     toasts,
