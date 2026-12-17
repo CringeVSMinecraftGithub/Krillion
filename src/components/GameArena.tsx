@@ -30,20 +30,29 @@ import {
   Target,
   Timer,
   Trophy,
+  UserPlus,
   UserX,
   Users,
   X,
   Zap,
 } from 'lucide-react';
 import {
+  TEAM_META,
+  hasUnlockedAvatar,
+  otherTeamId,
+} from '../shared/progression.ts';
+import {
   AVATAR_IDS,
   JOKER_CATALOG,
   MAX_JOKERS_PER_PLAYER,
   MAX_PLAYER_LIVES,
+  MIN_TEAM_PLAYERS,
   MIN_TURN_AFTER_PENALTY_MS,
   PLAYER_COLORS,
+  type AccountPublic,
   type AvatarId,
   type ClientToServerMessage,
+  type FriendSummary,
   type JokerDefinition,
   type JokerType,
   type PlayerInfo,
@@ -51,6 +60,7 @@ import {
   type RarityTier,
   type RoomSettings,
   type RoomStatePayload,
+  type TeamId,
   type TypingPreviewState,
   type WordValidationResult,
 } from '../shared/types.ts';
@@ -89,6 +99,15 @@ interface GameArenaProps {
   onUpdateProfile: (patch: { color?: string; avatar?: AvatarId }) => void;
   onLeaveRoom: () => void;
   onNotify: (msg: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
+  account?: AccountPublic | null;
+  friends?: FriendSummary[];
+  onInviteFriend?: (friendId: string) => void;
+  onMatchFinished?: () => void;
+  onSaveAccountProfile?: (patch: {
+    color?: string;
+    avatar?: AvatarId;
+    useCustomAvatar?: boolean;
+  }) => Promise<unknown>;
 }
 
 function getTierColor(tier: RarityTier): string {
@@ -243,20 +262,39 @@ export const GameArena: React.FC<GameArenaProps> = ({
   onUpdateProfile,
   onLeaveRoom,
   onNotify,
+  account,
+  friends = [],
+  onInviteFriend,
+  onMatchFinished,
+  onSaveAccountProfile,
 }) => {
   const me = room.players.find((p) => p.id === room.myPlayerId);
   const isHost = Boolean(me?.isHost);
-  const isMyTurn = room.phase === 'PLAYING' && room.activePlayerId === room.myPlayerId;
+  const isTeamMode = Boolean(room.settings.teamMode);
+  const myTeam = isTeamMode && me?.team && room.teams ? room.teams[me.team] : undefined;
+  const enemyTeamId: TeamId | undefined = isTeamMode && me?.team ? otherTeamId(me.team) : undefined;
+  const enemyTeam = enemyTeamId && room.teams ? room.teams[enemyTeamId] : undefined;
+  const isMyTurn =
+    room.phase === 'PLAYING' &&
+    !me?.eliminated &&
+    (isTeamMode
+      ? Boolean(me?.team && me.team === room.activeTeam)
+      : room.activePlayerId === room.myPlayerId);
   const activePlayer = room.players.find((p) => p.id === room.activePlayerId);
   const targetDepthMeters = room.settings.targetDepthMeters ?? 20000;
   const jokersEnabled = room.settings.enableJokers ?? true;
   const myJokers = room.myJokers ?? [];
+  const canResumeCurrentPause =
+    room.phase === 'PAUSED' &&
+    (isHost || Boolean(room.teamTimeoutByTeam && me?.team === room.teamTimeoutByTeam));
 
   const [wordInput, setWordInput] = useState('');
   const [nameEdit, setNameEdit] = useState(me?.name ?? '');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showInviteFriends, setShowInviteFriends] = useState(false);
+  const [invitedFriendIds, setInvitedFriendIds] = useState<string[]>([]);
   const [isShaking, setIsShaking] = useState(false);
   const [selectedTargetJokerId, setSelectedTargetJokerId] = useState<string | null>(null);
   const [pendingWord, setPendingWord] = useState<string | null>(null);
@@ -266,6 +304,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [heartBreakId, setHeartBreakId] = useState<number | null>(null);
   const [krillionBurstKey, setKrillionBurstKey] = useState<number | null>(null);
   const [victoryBurstKey, setVictoryBurstKey] = useState<number | null>(null);
+  const onMatchFinishedRef = useRef(onMatchFinished);
+  onMatchFinishedRef.current = onMatchFinished;
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
@@ -321,15 +361,18 @@ export const GameArena: React.FC<GameArenaProps> = ({
     prevExtraTurnsRef.current = 0;
     prevTimePenaltyRef.current = 0;
     setJokerPopup(null);
+    setInvitedFriendIds([]);
+    setShowInviteFriends(false);
   }, [room.code]);
 
-  // Smooth 50ms timer tick for live turn bar
+  // Smooth 50ms timer tick for live turn bar & 30s team timeout countdown
+  const hasTeamTimeoutClock = room.phase === 'PAUSED' && Boolean(room.teamTimeoutEndsAt);
   useEffect(() => {
-    if (room.phase !== 'COUNTDOWN' && room.phase !== 'PLAYING') return;
+    if (room.phase !== 'COUNTDOWN' && room.phase !== 'PLAYING' && !hasTeamTimeoutClock) return;
     setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 50);
     return () => window.clearInterval(id);
-  }, [room.phase, room.turnNumber, room.currentRound]);
+  }, [room.phase, room.turnNumber, room.currentRound, hasTeamTimeoutClock]);
 
   // Auto-focus input + chime when it becomes my turn
   useEffect(() => {
@@ -406,6 +449,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
     prevPhaseForBurstRef.current = room.phase;
     if (room.phase === 'GAME_OVER' && prev !== 'GAME_OVER') {
       setVictoryBurstKey((n) => (n ?? 0) + 1);
+      onMatchFinishedRef.current?.();
     }
   }, [room.phase]);
 
@@ -455,7 +499,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
       soundFX.playJokerUse();
       const jt = ev.jokerType;
       if (!jt) return;
-      const isTarget = ev.targetPlayerId === room.myPlayerId && ev.playerId !== room.myPlayerId;
+      const isTarget =
+        (ev.targetPlayerId === room.myPlayerId ||
+          Boolean(isTeamMode && myTeam && ev.targetPlayerName === myTeam.name)) &&
+        ev.playerId !== room.myPlayerId;
       const isActor = ev.playerId === room.myPlayerId;
       if (isTarget) {
         if (jt === 'double_turn') {
@@ -539,9 +586,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
   const syncedNow = nowMs + serverOffsetMs;
   const activeEndsAt = room.turnEndsAt ?? room.roundEndsAt;
+  const teamTimeoutRemainingMs =
+    room.phase === 'PAUSED' && room.teamTimeoutEndsAt
+      ? Math.max(0, room.teamTimeoutEndsAt - syncedNow)
+      : 0;
   const hasActiveDeadline =
     (room.phase === 'PLAYING' && Boolean(activeEndsAt)) ||
-    (room.phase === 'COUNTDOWN' && Boolean(room.countdownEndsAt));
+    (room.phase === 'COUNTDOWN' && Boolean(room.countdownEndsAt)) ||
+    (room.phase === 'PAUSED' && Boolean(room.teamTimeoutEndsAt));
 
   const remainingMs =
     room.phase === 'PLAYING' && activeEndsAt
@@ -552,7 +604,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
           ? Math.max(0, room.countdownEndsAt - syncedNow)
           : 0;
 
-  const isTimerAtZero = remainingMs <= 0;
+  const isTimerAtZero =
+    room.phase === 'PAUSED' && room.teamTimeoutEndsAt
+      ? teamTimeoutRemainingMs <= 0
+      : remainingMs <= 0;
 
   // Safeguard: never allow timer to stay frozen at 0.0s if a WS state packet was delayed
   useEffect(() => {
@@ -718,12 +773,33 @@ export const GameArena: React.FC<GameArenaProps> = ({
     if (room.phase !== 'PLAYING') return 'Pausiert';
     const def = JOKER_CATALOG[joker.type];
     if (!def) return 'Unbekannt';
-    if (def.requiresOwnTurn && !isMyTurn) return 'In deinem Zug';
+    if (isTeamMode && (joker.type === 'reverse_order' || joker.type === 'safe_round')) {
+      return 'Nur im Solo';
+    }
+    if (def.requiresOwnTurn && !isMyTurn) return isTeamMode ? 'Im Team-Zug' : 'In deinem Zug';
     if (joker.type === 'safe_round' && me?.isSafeThisRound) return 'Schon sicher';
-    if (joker.type === 'extra_life' && (me?.lives ?? 0) >= MAX_PLAYER_LIVES) return 'Max. Leben';
-    if (joker.type === 'double_points' && me?.doublePointsActive) return 'Aktiv';
+    if (joker.type === 'extra_life') {
+      const currentLives = isTeamMode ? (myTeam?.lives ?? 0) : (me?.lives ?? 0);
+      if (currentLives >= MAX_PLAYER_LIVES) return 'Max. Leben';
+    }
+    if (joker.type === 'double_points') {
+      const active = isTeamMode ? Boolean(myTeam?.doublePointsActive) : Boolean(me?.doublePointsActive);
+      if (active) return 'Aktiv';
+    }
     if (joker.type === 'reverse_order' && eligiblePlayersCount < 3) return 'Ab 3 Spielern';
     if (joker.type === 'swap_prompt' && room.settings.totalRounds <= 1) return 'Keine weitere';
+    if (isTeamMode && def.requiresTarget) {
+      if (!enemyTeam) return 'Kein Ziel';
+      if (joker.type === 'double_turn' && enemyTeam.extraTurnsOwed >= 1) return 'Schon aktiv';
+      if (joker.type === 'time_pressure') {
+        if (room.activeTeam === enemyTeamId && remainingMs <= MIN_TURN_AFTER_PENALTY_MS) {
+          return 'Zu knapp';
+        }
+        if (room.activeTeam !== enemyTeamId && enemyTeam.timePenaltyMs > 0) return 'Schon aktiv';
+      }
+      if (joker.type === 'point_steal' && enemyTeam.score <= 0) return 'Keine Tiefe';
+      return null;
+    }
     if (def.requiresTarget && getEligibleJokerTargets(joker.type).length === 0) {
       return joker.type === 'point_steal' ? 'Keine Tiefe' : 'Kein Ziel';
     }
@@ -733,6 +809,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const handleJokerClick = (joker: PlayerJoker) => {
     if (getJokerDisabledReason(joker)) return;
     const def = JOKER_CATALOG[joker.type];
+    if (isTeamMode && def?.requiresTarget) {
+      setSelectedTargetJokerId(null);
+      onSendMessage({ type: 'use_joker', jokerId: joker.id });
+      if (isMyTurn && joker.type !== 'hot_potato') inputRef.current?.focus();
+      return;
+    }
     if (def?.requiresTarget) {
       const targets = getEligibleJokerTargets(joker.type);
       if (targets.length === 1) {
@@ -771,11 +853,17 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const handleSelectColor = (color: string) => {
     onUpdateProfile({ color });
     onSendMessage({ type: 'update_profile', color });
+    if (account && onSaveAccountProfile) {
+      void onSaveAccountProfile({ color });
+    }
   };
 
   const handleSelectAvatar = (avatar: AvatarId) => {
     onUpdateProfile({ avatar });
     onSendMessage({ type: 'update_profile', avatar });
+    if (account && onSaveAccountProfile) {
+      void onSaveAccountProfile({ avatar, useCustomAvatar: false });
+    }
   };
 
   const handleUpdateSettings = (patch: Partial<RoomSettings>) => {
@@ -804,7 +892,20 @@ export const GameArena: React.FC<GameArenaProps> = ({
   if (room.phase === 'LOBBY') {
     const unreadyPlayers = room.players.filter((p) => !p.isHost && !p.isReady);
     const readyCount = room.players.length - unreadyPlayers.length;
-    const canHostStart = unreadyPlayers.length === 0;
+    const teamAPlayers = room.players.filter((p) => p.team === 'A');
+    const teamBPlayers = room.players.filter((p) => p.team === 'B');
+    const unassignedCount = room.players.filter((p) => !p.team).length;
+    const hasEnoughTeamPlayers = !isTeamMode || room.players.length >= MIN_TEAM_PLAYERS;
+    const hasBothTeams =
+      !isTeamMode ||
+      (teamAPlayers.length >= 1 && teamBPlayers.length >= 1) ||
+      (unassignedCount > 0 && room.players.length >= MIN_TEAM_PLAYERS);
+    const canHostStart = unreadyPlayers.length === 0 && hasEnoughTeamPlayers && hasBothTeams;
+    const visibleAvatarIds = AVATAR_IDS.filter((id) =>
+      hasUnlockedAvatar(account?.unlockedRewards ?? [], id)
+    );
+    const activeAccountIds = new Set(room.players.map((p) => p.accountId).filter(Boolean));
+    const invitableFriends = friends.filter((f) => !activeAccountIds.has(f.id));
 
     return (
       <div className="max-w-6xl mx-auto w-full flex flex-col gap-6">
@@ -835,6 +936,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
               )}
               <span>·</span>
               <span>Joker {jokersEnabled ? 'an' : 'aus'}</span>
+              {isTeamMode && (
+                <>
+                  <span>·</span>
+                  <span className="text-[#00F5D4] font-semibold">Teamrunde</span>
+                </>
+              )}
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-50">
               Lobby{' '}
@@ -869,6 +976,21 @@ export const GameArena: React.FC<GameArenaProps> = ({
               <span>Link teilen</span>
             </button>
 
+            {account && invitableFriends.length > 0 && onInviteFriend && (
+              <button
+                type="button"
+                onClick={() => setShowInviteFriends((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  showInviteFriends
+                    ? 'bg-[#00F5D4]/15 border-[#00F5D4]/60 text-[#00F5D4]'
+                    : 'bg-[#070B18] border-slate-700 hover:border-[#00F5D4]/60 text-slate-100'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5 text-[#00F5D4]" />
+                <span>Freunde einladen</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onLeaveRoom}
@@ -879,6 +1001,63 @@ export const GameArena: React.FC<GameArenaProps> = ({
             </button>
           </div>
         </motion.div>
+
+        {showInviteFriends && account && onInviteFriend && (
+          <div className="bg-[#0B1022]/95 border border-[#00F5D4]/30 rounded-2xl p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-200">
+                Freunde in Lobby {room.code} einladen
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowInviteFriends(false)}
+                className="text-slate-400 hover:text-slate-100"
+                aria-label="Schließen"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {invitableFriends.length === 0 ? (
+              <p className="text-xs text-slate-400">Alle deine Freunde sind schon in dieser Lobby.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {invitableFriends.map((f) => {
+                  const alreadySent = invitedFriendIds.includes(f.id);
+                  return (
+                    <div
+                      key={f.id}
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#070B18] border border-slate-800 px-3 py-1.5"
+                    >
+                      <PlayerAvatar
+                        name={f.displayName}
+                        color={f.color}
+                        avatar={f.avatar}
+                        customAvatarUrl={f.customAvatarUrl}
+                        size="xs"
+                      />
+                      <span className="text-xs font-semibold text-slate-100">{f.displayName}</span>
+                      <button
+                        type="button"
+                        disabled={alreadySent}
+                        onClick={() => {
+                          onInviteFriend(f.id);
+                          setInvitedFriendIds((prev) => (prev.includes(f.id) ? prev : [...prev, f.id]));
+                        }}
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors ${
+                          alreadySent
+                            ? 'text-slate-500 cursor-default'
+                            : 'bg-[#00F5D4]/20 text-[#00F5D4] hover:bg-[#00F5D4]/30'
+                        }`}
+                      >
+                        {alreadySent ? 'Gesendet' : 'Einladen'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Host sees Players + Settings; Guests see centered Players Lobby ONLY */}
         <div
@@ -926,23 +1105,40 @@ export const GameArena: React.FC<GameArenaProps> = ({
               {/* Compact 1-click Avatar & Color Picker */}
               <div className="rounded-xl bg-[#070B18] border border-slate-800/90 p-3 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px]">
+                  <div className="flex items-center gap-1.5 text-[11px] min-w-0">
                     <span className="font-semibold text-slate-400">Dein Profil</span>
                     <span className="text-slate-600">·</span>
-                    <span className="text-slate-200 font-medium">
-                      {AVATAR_LABELS[me?.avatar || playerAvatar || AVATAR_IDS[0]]}
+                    <span className="text-slate-200 font-medium truncate">
+                      {account?.useCustomAvatar && me?.customAvatarUrl
+                        ? 'Eigenes Foto'
+                        : AVATAR_LABELS[me?.avatar || playerAvatar || AVATAR_IDS[0]]}
                     </span>
                   </div>
-                  <PlayerAvatar
-                    name={me?.name || nameEdit || 'Du'}
-                    color={me?.color || playerColor || '#00F5D4'}
-                    avatar={me?.avatar || playerAvatar || AVATAR_IDS[0]}
-                    size="sm"
-                    glow
-                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    {account?.hasCustomAvatar && !account.useCustomAvatar && onSaveAccountProfile && (
+                      <button
+                        type="button"
+                        onClick={() => void onSaveAccountProfile({ useCustomAvatar: true })}
+                        className="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-[#00F5D4] transition-colors"
+                      >
+                        Foto nutzen
+                      </button>
+                    )}
+                    <PlayerAvatar
+                      name={me?.name || nameEdit || 'Du'}
+                      color={me?.color || playerColor || '#00F5D4'}
+                      avatar={me?.avatar || playerAvatar || AVATAR_IDS[0]}
+                      customAvatarUrl={me?.customAvatarUrl}
+                      equippedPet={me?.equippedPet}
+                      avatarAnimation={me?.avatarAnimation}
+                      avatarFrame={me?.avatarFrame}
+                      size="sm"
+                      glow
+                    />
+                  </div>
                 </div>
                 <div className="grid grid-cols-7 gap-1.5" role="group" aria-label="Avatar wählen">
-                  {AVATAR_IDS.map((avatarId) => {
+                  {visibleAvatarIds.map((avatarId) => {
                     const imgSrc = AVATAR_IMAGE_MAP[avatarId];
                     const Icon = AVATAR_ICON_MAP[avatarId];
                     const activeColor = me?.color || playerColor || '#00F5D4';
@@ -999,68 +1195,215 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
-                <AnimatePresence>
-                  {room.players.map((p) => (
-                    <motion.div
-                      key={p.id}
-                      layout
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#070B18] border border-slate-800/90"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <PlayerAvatar
-                          name={p.name}
-                          color={p.color}
-                          avatar={p.avatar}
-                          size="sm"
-                          glow={p.isHost || p.isReady}
-                        />
-                        <span className="text-sm font-semibold text-slate-100 truncate">
-                          {p.name}
-                          {p.id === room.myPlayerId && (
-                            <span className="text-xs text-slate-400 ml-1">(Du)</span>
-                          )}
-                        </span>
-                        {p.isHost && <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-                      </div>
+              {isTeamMode ? (
+                <div className="flex flex-col gap-3">
+                  {(['A', 'B'] as TeamId[]).map((tid) => {
+                    const meta = TEAM_META[tid];
+                    const members = room.players.filter(
+                      (p) => p.team === tid || (!p.team && tid === 'A')
+                    );
+                    const isMyCurrentTeam = me?.team === tid;
+                    const targetSwap = otherTeamId(tid);
+                    return (
+                      <div
+                        key={tid}
+                        className="rounded-xl bg-[#070B18] border p-3 flex flex-col gap-2"
+                        style={{ borderColor: `${meta.color}44` }}
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-800/80">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: meta.color }}
+                            />
+                            <span
+                              className="text-xs font-extrabold tracking-wide truncate"
+                              style={{ color: meta.color }}
+                            >
+                              {meta.name}
+                            </span>
+                            <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                              ({members.length})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums text-[#FF2A85]">
+                              <Heart className="w-3 h-3 fill-current" />
+                              {room.settings.startingLives}
+                            </span>
+                            {!isMyCurrentTeam && (
+                              <button
+                                type="button"
+                                onClick={() => onSendMessage({ type: 'set_team', team: tid })}
+                                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-100 transition-colors"
+                              >
+                                Wechseln
+                              </button>
+                            )}
+                          </div>
+                        </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`text-xs font-semibold ${
-                            !p.connected
-                              ? 'text-amber-400'
-                              : p.isHost || p.isReady
-                                ? 'text-[#00F5D4]'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          {!p.connected
-                            ? 'Offline'
-                            : p.isHost
-                              ? 'Host'
-                              : p.isReady
-                                ? 'Bereit'
-                                : 'Wartet'}
-                        </span>
-                        {isHost && p.id !== room.myPlayerId && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSendMessage({ type: 'kick_player', targetPlayerId: p.id })
-                            }
-                            className="p-1 text-slate-500 hover:text-[#FF2A85]"
-                          >
-                            <UserX className="w-3.5 h-3.5" />
-                          </button>
+                        {members.length === 0 ? (
+                          <p className="text-[11px] text-slate-500 py-1.5 text-center">
+                            Noch niemand in diesem Team
+                          </p>
+                        ) : (
+                          <div className="flex flex-col gap-1.5">
+                            {members.map((p) => (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B1022]/90"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <PlayerAvatar
+                                    name={p.name}
+                                    color={p.color}
+                                    avatar={p.avatar}
+                                    customAvatarUrl={p.customAvatarUrl}
+                                    equippedPet={p.equippedPet}
+                                    avatarAnimation={p.avatarAnimation}
+                                    avatarFrame={p.avatarFrame}
+                                    showPet
+                                    size="md"
+                                    glow={p.isHost || p.isReady}
+                                  />
+                                  <span className="text-xs font-semibold text-slate-100 truncate">
+                                    {p.name}
+                                    {p.id === room.myPlayerId && (
+                                      <span className="text-[11px] text-slate-400 ml-1">(Du)</span>
+                                    )}
+                                  </span>
+                                  {p.isHost && <Crown className="w-3 h-3 text-amber-400 shrink-0" />}
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      !p.connected
+                                        ? 'text-amber-400'
+                                        : p.isHost || p.isReady
+                                          ? 'text-[#00F5D4]'
+                                          : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {!p.connected
+                                      ? 'Offline'
+                                      : p.isHost
+                                        ? 'Host'
+                                        : p.isReady
+                                          ? 'Bereit'
+                                          : 'Wartet'}
+                                  </span>
+                                  {isHost && p.id !== room.myPlayerId && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        title={`In ${TEAM_META[targetSwap].name} verschieben`}
+                                        onClick={() =>
+                                          onSendMessage({
+                                            type: 'set_team',
+                                            team: targetSwap,
+                                            targetPlayerId: p.id,
+                                          })
+                                        }
+                                        className="p-1 text-slate-400 hover:text-[#00F5D4] transition-colors"
+                                      >
+                                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title="Entfernen"
+                                        onClick={() =>
+                                          onSendMessage({ type: 'kick_player', targetPlayerId: p.id })
+                                        }
+                                        className="p-1 text-slate-500 hover:text-[#FF2A85]"
+                                      >
+                                        <UserX className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-              </div>
+                    );
+                  })}
+                  {isHost && (
+                    <p className="text-[11px] text-slate-500 text-center">
+                      Alle können selbst wechseln – als Host kannst du Mitspieler mit dem Pfeil verschieben.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
+                  <AnimatePresence>
+                    {room.players.map((p) => (
+                      <motion.div
+                        key={p.id}
+                        layout
+                        initial={{ opacity: 0, scale: 0.95 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.9 }}
+                        className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#070B18] border border-slate-800/90"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PlayerAvatar
+                            name={p.name}
+                            color={p.color}
+                            avatar={p.avatar}
+                            customAvatarUrl={p.customAvatarUrl}
+                            equippedPet={p.equippedPet}
+                            avatarAnimation={p.avatarAnimation}
+                            avatarFrame={p.avatarFrame}
+                            showPet
+                            size="md"
+                            glow={p.isHost || p.isReady}
+                          />
+                          <span className="text-sm font-semibold text-slate-100 truncate">
+                            {p.name}
+                            {p.id === room.myPlayerId && (
+                              <span className="text-xs text-slate-400 ml-1">(Du)</span>
+                            )}
+                          </span>
+                          {p.isHost && <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-xs font-semibold ${
+                              !p.connected
+                                ? 'text-amber-400'
+                                : p.isHost || p.isReady
+                                  ? 'text-[#00F5D4]'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {!p.connected
+                              ? 'Offline'
+                              : p.isHost
+                                ? 'Host'
+                                : p.isReady
+                                  ? 'Bereit'
+                                  : 'Wartet'}
+                          </span>
+                          {isHost && p.id !== room.myPlayerId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSendMessage({ type: 'kick_player', targetPlayerId: p.id })
+                              }
+                              className="p-1 text-slate-500 hover:text-[#FF2A85]"
+                            >
+                              <UserX className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                </div>
+              )}
 
               <div className="pt-2">
                 {isHost ? (
@@ -1080,11 +1423,17 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       <Play className="w-4 h-4 fill-current" />
                       <span>
                         {canHostStart
-                          ? 'Spiel starten'
-                          : `Warte auf Bereit (${readyCount}/${room.players.length})`}
+                          ? isTeamMode
+                            ? 'Teamrunde starten'
+                            : 'Spiel starten'
+                          : !hasEnoughTeamPlayers
+                            ? `Mind. ${MIN_TEAM_PLAYERS} Spieler nötig (${room.players.length}/${MIN_TEAM_PLAYERS})`
+                            : !hasBothTeams
+                              ? 'Beide Teams brauchen mind. 1 Spieler'
+                              : `Warte auf Bereit (${readyCount}/${room.players.length})`}
                       </span>
                     </motion.button>
-                    {!canHostStart && (
+                    {!canHostStart && unreadyPlayers.length > 0 && hasEnoughTeamPlayers && hasBothTeams && (
                       <p className="text-xs text-amber-300/90 text-center">
                         Noch nicht bereit:{' '}
                         {unreadyPlayers
@@ -1119,6 +1468,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             <div className="lg:col-span-7">
               <LobbySettingsPanel
                 settings={room.settings}
+                playerCount={room.players.length}
                 onUpdateSettings={handleUpdateSettings}
                 onNotify={onNotify}
               />
@@ -1212,14 +1562,32 @@ export const GameArena: React.FC<GameArenaProps> = ({
           className="bg-[#0B1022]/95 border border-[#00F5D4]/30 neon-card-cyan rounded-2xl p-8 flex flex-col items-center text-center gap-4"
         >
           <div className="flex items-center justify-center gap-3">
-            {winner && (
-              <PlayerAvatar
-                name={winner.name}
-                color={winner.color}
-                avatar={winner.avatar}
-                size="lg"
-                glow
-              />
+            {isTeamMode && room.winningTeam && room.teams ? (
+              <div
+                className="w-14 h-14 rounded-2xl border-2 flex items-center justify-center"
+                style={{
+                  borderColor: room.teams[room.winningTeam].color,
+                  backgroundColor: `${room.teams[room.winningTeam].color}22`,
+                  color: room.teams[room.winningTeam].color,
+                }}
+              >
+                <Users className="w-7 h-7" />
+              </div>
+            ) : (
+              winner && (
+                <PlayerAvatar
+                  name={winner.name}
+                  color={winner.color}
+                  avatar={winner.avatar}
+                  customAvatarUrl={winner.customAvatarUrl}
+                  equippedPet={winner.equippedPet}
+                  avatarAnimation={winner.avatarAnimation}
+                  avatarFrame={winner.avatarFrame}
+                  showPet
+                  size="lg"
+                  glow
+                />
+              )
             )}
             <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center">
               <Trophy className="w-6 h-6 text-amber-300" />
@@ -1227,10 +1595,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
           </div>
           <div>
             <span className="text-xs font-semibold text-[#00F5D4]">
-              Spiel beendet · {room.turnNumber} Züge
+              {isTeamMode ? 'Teamrunde beendet' : 'Spiel beendet'} · {room.turnNumber} Züge
             </span>
             <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-50 mt-1">
-              {winner ? `${winner.name} gewinnt!` : 'Runde beendet'}
+              {isTeamMode && room.winningTeam && room.teams
+                ? `${room.teams[room.winningTeam].name} gewinnt!`
+                : winner
+                  ? `${winner.name} gewinnt!`
+                  : 'Runde beendet'}
             </h1>
             {room.winReason === 'depth_reached' && targetDepthMeters > 0 && (
               <p className="text-xs font-semibold text-amber-300 mt-1.5">
@@ -1238,12 +1610,41 @@ export const GameArena: React.FC<GameArenaProps> = ({
               </p>
             )}
             {room.winReason === 'last_standing' && (
-              <p className="text-xs font-semibold text-amber-300 mt-1.5">Als Letztes übrig!</p>
-            )}
-            {winner && (
-              <p className="text-sm font-mono tabular-nums text-slate-300 mt-1">
-                {winner.depthMeters.toLocaleString('de-DE')} m · {winner.score} Pkt
+              <p className="text-xs font-semibold text-amber-300 mt-1.5">
+                {isTeamMode ? 'Gegnerisches Team hat keine Leben mehr!' : 'Als Letztes übrig!'}
               </p>
+            )}
+            {isTeamMode && room.teams ? (
+              <div className="grid grid-cols-2 gap-3 mt-4 max-w-md mx-auto">
+                {(['A', 'B'] as TeamId[]).map((tid) => {
+                  const t = room.teams![tid];
+                  const isWin = room.winningTeam === tid;
+                  return (
+                    <div
+                      key={tid}
+                      className="rounded-xl bg-[#070B18] border px-4 py-3 text-left"
+                      style={{ borderColor: isWin ? t.color : '#1E293B' }}
+                    >
+                      <div className="text-xs font-extrabold" style={{ color: t.color }}>
+                        {t.name}
+                      </div>
+                      <div className="text-lg font-mono tabular-nums font-extrabold text-slate-50 mt-0.5">
+                        {t.depthMeters.toLocaleString('de-DE')} m
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-[#FF2A85] flex items-center gap-1">
+                        <Heart className="w-3 h-3 fill-current" />
+                        {t.lives}/{t.maxLives} Leben
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              winner && (
+                <p className="text-sm font-mono tabular-nums text-slate-300 mt-1">
+                  {winner.depthMeters.toLocaleString('de-DE')} m · {winner.score} Pkt
+                </p>
+              )
             )}
           </div>
 
@@ -1292,6 +1693,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     name={award.player.name}
                     color={award.player.color}
                     avatar={award.player.avatar}
+                    customAvatarUrl={award.player.customAvatarUrl}
+                    avatarFrame={award.player.avatarFrame}
                     size="sm"
                   />
                   <span className="text-sm font-bold text-slate-100 truncate">
@@ -1335,10 +1738,20 @@ export const GameArena: React.FC<GameArenaProps> = ({
                         name={p.name}
                         color={p.color}
                         avatar={p.avatar}
+                        customAvatarUrl={p.customAvatarUrl}
+                        avatarFrame={p.avatarFrame}
                         size="sm"
                         glow={idx === 0}
                       />
                       <span>{p.name}</span>
+                      {isTeamMode && p.team && (
+                        <span
+                          className="text-[10px] font-bold"
+                          style={{ color: TEAM_META[p.team].color }}
+                        >
+                          {TEAM_META[p.team].name}
+                        </span>
+                      )}
                       {idx === 0 && <Crown className="w-3.5 h-3.5 text-amber-400" />}
                     </div>
                   </td>
@@ -1381,18 +1794,47 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const minLenRequired = room.settings.minWordLength || 2;
   const trimmedLen = wordInput.replace(/\s+/g, ' ').trim().length;
 
-  const activePreviewText =
-    room.phase === 'PLAYING' && room.activePlayerId
-      ? liveTypingPreview &&
-        liveTypingPreview.playerId === room.activePlayerId &&
-        liveTypingPreview.turnNumber === room.turnNumber
-        ? liveTypingPreview.text
-        : room.typingPreview &&
-            room.typingPreview.playerId === room.activePlayerId &&
-            room.typingPreview.turnNumber === room.turnNumber
-          ? room.typingPreview.text
-          : ''
-      : '';
+  const activePreviewObj: TypingPreviewState | null =
+    room.phase === 'PLAYING'
+      ? isTeamMode
+        ? liveTypingPreview &&
+          liveTypingPreview.turnNumber === room.turnNumber &&
+          liveTypingPreview.playerId !== room.myPlayerId
+          ? liveTypingPreview
+          : room.typingPreview &&
+              room.typingPreview.turnNumber === room.turnNumber &&
+              room.typingPreview.playerId !== room.myPlayerId
+            ? room.typingPreview
+            : null
+        : room.activePlayerId
+          ? liveTypingPreview &&
+            liveTypingPreview.playerId === room.activePlayerId &&
+            liveTypingPreview.turnNumber === room.turnNumber
+            ? liveTypingPreview
+            : room.typingPreview &&
+                room.typingPreview.playerId === room.activePlayerId &&
+                room.typingPreview.turnNumber === room.turnNumber
+              ? room.typingPreview
+              : null
+          : null
+      : null;
+
+  const activePreviewText = activePreviewObj?.text ?? '';
+  const previewSpeaker = activePreviewObj
+    ? room.players.find((p) => p.id === activePreviewObj.playerId)
+    : activePlayer;
+  const activeTeamMeta = isTeamMode && room.activeTeam ? TEAM_META[room.activeTeam] : undefined;
+  const previewSpeakerName =
+    activePreviewObj?.playerName ||
+    previewSpeaker?.name ||
+    activeTeamMeta?.name ||
+    'Nächster Zug';
+  const teammatePreviewActive =
+    isTeamMode &&
+    isMyTurn &&
+    Boolean(activePreviewObj) &&
+    activePreviewText.trim().length > 0 &&
+    previewSpeaker?.team === me?.team;
 
   const selectedTargetJoker = selectedTargetJokerId
     ? myJokers.find((j) => j.id === selectedTargetJokerId)
@@ -1413,7 +1855,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
     ? '#FFB703'
     : isBubbleUrgent
       ? '#FF2A85'
-      : activePlayer?.color || '#FF2A85';
+      : isTeamMode
+        ? activeTeamMeta?.color || '#FF2A85'
+        : previewSpeaker?.color || '#FF2A85';
 
   return (
     <div className="max-w-6xl mx-auto w-full flex flex-col gap-3.5 sm:gap-5">
@@ -1509,7 +1953,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   <Pause className="w-3.5 h-3.5" />
                 </button>
               )}
-              {room.phase === 'PAUSED' && (
+              {canResumeCurrentPause && (
                 <button
                   type="button"
                   onClick={() => onSendMessage({ type: 'resume_game' })}
@@ -1551,7 +1995,147 @@ export const GameArena: React.FC<GameArenaProps> = ({
         </div>
       </div>
 
-      {/* Interactive Player Turn Cards Grid */}
+      {/* Interactive Team Scoreboard OR Solo Player Turn Cards Grid */}
+      {isTeamMode && room.teams ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {(['A', 'B'] as TeamId[]).map((tid) => {
+            const team = room.teams![tid];
+            const isActiveTeam = room.phase === 'PLAYING' && room.activeTeam === tid;
+            const isOwnTeam = me?.team === tid;
+            const members = room.players.filter((p) => p.team === tid);
+            const depthPct =
+              targetDepthMeters > 0
+                ? Math.min(100, Math.round((team.depthMeters / targetDepthMeters) * 100))
+                : 0;
+            return (
+              <div
+                key={tid}
+                className="relative rounded-2xl p-4 border overflow-hidden transition-all"
+                style={{
+                  backgroundColor: isActiveTeam ? `${team.color}12` : 'rgba(11, 16, 34, 0.88)',
+                  borderColor: isActiveTeam ? team.color : '#1E293B',
+                  boxShadow: isActiveTeam ? `0 0 28px -10px ${team.color}66` : undefined,
+                }}
+              >
+                {isActiveTeam && (
+                  <div className="absolute inset-x-0 top-0 h-1 bg-slate-900">
+                    <div
+                      className="h-full transition-[width] duration-75 ease-linear"
+                      style={{ width: `${progressPct}%`, backgroundColor: timerColor }}
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className="text-base font-extrabold tracking-tight"
+                        style={{ color: team.color }}
+                      >
+                        {team.name}
+                      </span>
+                      {isOwnTeam && (
+                        <span className="text-[11px] font-semibold text-slate-400">(Dein Team)</span>
+                      )}
+                      {isActiveTeam && (
+                        <span
+                          className="text-[11px] font-extrabold tracking-wider"
+                          style={{ color: team.color }}
+                        >
+                          {isOwnTeam ? 'IHR SEID DRAN!' : 'IST DRAN'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {team.maxLives <= 6 ? (
+                        Array.from({ length: team.maxLives }).map((_, i) => (
+                          <Heart
+                            key={i}
+                            className={`w-4 h-4 ${
+                              i < team.lives ? 'text-[#FF2A85] fill-current' : 'text-slate-700'
+                            }`}
+                          />
+                        ))
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums font-bold text-[#FF2A85]">
+                          <Heart className="w-3.5 h-3.5 fill-current" />
+                          {team.lives}/{team.maxLives}
+                        </span>
+                      )}
+                      {team.doublePointsActive && (
+                        <span className="ml-2 text-[11px] font-bold text-amber-300">2× Tiefe</span>
+                      )}
+                      {team.extraTurnsOwed > 0 && (
+                        <span className="ml-2 text-[11px] font-bold text-violet-300">2× dran</span>
+                      )}
+                      {team.timePenaltyMs > 0 && (
+                        <span className="ml-2 text-[11px] font-bold text-fuchsia-300">−3s</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <div className="text-xl font-extrabold font-mono tabular-nums text-slate-50">
+                      {team.depthMeters.toLocaleString('de-DE')} m
+                    </div>
+                    {isOwnTeam && (room.phase === 'PLAYING' || room.phase === 'PAUSED') && (
+                      <button
+                        type="button"
+                        disabled={room.phase !== 'PLAYING' || team.timeoutsRemaining <= 0}
+                        onClick={() => onSendMessage({ type: 'team_timeout' })}
+                        className={`mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                          room.phase === 'PLAYING' && team.timeoutsRemaining > 0
+                            ? 'bg-amber-400/15 border-amber-400/50 text-amber-200 hover:bg-amber-400/25'
+                            : 'bg-slate-900 border-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <Pause className="w-3 h-3" />
+                        <span>
+                          {team.timeoutsRemaining > 0 ? 'Auszeit (30s)' : 'Auszeit genutzt'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {targetDepthMeters > 0 && (
+                  <div className="mt-3 w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
+                    <div
+                      className="h-full transition-all duration-300"
+                      style={{ width: `${depthPct}%`, backgroundColor: team.color }}
+                    />
+                  </div>
+                )}
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {members.map((m) => (
+                    <div
+                      key={m.id}
+                      className="inline-flex items-center gap-1.5 text-xs text-slate-200"
+                    >
+                      <PlayerAvatar
+                        name={m.name}
+                        color={m.color}
+                        avatar={m.avatar}
+                        customAvatarUrl={m.customAvatarUrl}
+                        equippedPet={m.equippedPet}
+                        avatarAnimation={m.avatarAnimation}
+                        avatarFrame={m.avatarFrame}
+                        size="sm"
+                      />
+                      <span className={m.id === room.myPlayerId ? 'font-bold text-slate-50' : ''}>
+                        {m.name}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {room.players.map((p: PlayerInfo) => {
           const isTurn = room.phase === 'PLAYING' && room.activePlayerId === p.id;
@@ -1594,6 +2178,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     name={p.name}
                     color={p.color}
                     avatar={p.avatar}
+                    customAvatarUrl={p.customAvatarUrl}
+                    equippedPet={p.equippedPet}
+                    avatarAnimation={p.avatarAnimation}
+                    avatarFrame={p.avatarFrame}
                     size="sm"
                     glow={isTurn}
                   />
@@ -1758,6 +2346,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           );
         })}
       </div>
+      )}
 
       {/* Center Interactive Arcade Stage */}
       {room.phase === 'COUNTDOWN' ? (
@@ -1930,7 +2519,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       ? 'bg-[#00F5D4]/12 border-[#00F5D4]/35 text-[#00F5D4]'
                       : room.lastTurnEvent.type === 'joker_used'
                         ? 'bg-violet-500/15 border-violet-400/45 text-violet-100'
-                        : 'bg-[#FF2A85]/15 border-[#FF2A85]/40 text-[#FF2A85]'
+                        : room.lastTurnEvent.type === 'team_timeout'
+                          ? 'bg-amber-500/15 border-amber-400/45 text-amber-200'
+                          : 'bg-[#FF2A85]/15 border-[#FF2A85]/40 text-[#FF2A85]'
                   }`}
                 >
                   {room.lastTurnEvent.type === 'accepted' ? (
@@ -1962,14 +2553,24 @@ export const GameArena: React.FC<GameArenaProps> = ({
                           `${room.lastTurnEvent.playerName} nutzt einen Joker!`}
                       </span>
                     </>
+                  ) : room.lastTurnEvent.type === 'team_timeout' ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {room.lastTurnEvent.message ||
+                          `${room.lastTurnEvent.playerName} startet eine Team-Auszeit (30s).`}
+                      </span>
+                    </>
                   ) : (
                     <>
                       <Flame className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        {room.lastTurnEvent.playerName}{' '}
-                        {room.lastTurnEvent.type === 'eliminated'
-                          ? 'ist ausgeschieden!'
-                          : 'verliert 1 ❤️!'}
+                        {room.lastTurnEvent.message ||
+                          `${room.lastTurnEvent.playerName} ${
+                            room.lastTurnEvent.type === 'eliminated'
+                              ? 'ist ausgeschieden!'
+                              : 'verliert 1 Leben!'
+                          }`}
                       </span>
                     </>
                   )}
@@ -1979,15 +2580,34 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
             {/* Active Interactive Typing Zone */}
             {room.phase === 'PAUSED' ? (
-              <div className="rounded-2xl bg-amber-500/10 border border-amber-400/30 p-4 flex items-center justify-between text-sm text-amber-200">
-                <span>Spiel pausiert</span>
-                {isHost && (
+              <div className="rounded-2xl bg-amber-500/12 border border-amber-400/40 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-100">
+                <div className="flex items-center gap-3">
+                  <Pause className="w-5 h-5 text-amber-300 shrink-0" />
+                  <div>
+                    {room.teamTimeoutEndsAt ? (
+                      <>
+                        <div className="font-extrabold">
+                          Team-Auszeit
+                          {room.teamTimeoutByTeam
+                            ? ` · ${TEAM_META[room.teamTimeoutByTeam].name}`
+                            : ''}
+                        </div>
+                        <div className="text-xs text-amber-200/90 font-mono tabular-nums">
+                          Geht automatisch weiter in {Math.ceil(teamTimeoutRemainingMs / 1000)}s
+                        </div>
+                      </>
+                    ) : (
+                      <span className="font-bold">Spiel pausiert</span>
+                    )}
+                  </div>
+                </div>
+                {canResumeCurrentPause && (
                   <button
                     type="button"
                     onClick={() => onSendMessage({ type: 'resume_game' })}
-                    className="px-3.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-bold text-xs"
+                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs transition-colors"
                   >
-                    Fortsetzen
+                    Jetzt fortsetzen
                   </button>
                 )}
               </div>
@@ -2083,7 +2703,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     placeholder={
                       isFinalCheck
                         ? 'Letzte Chance! Begriff + Enter...'
-                        : 'Wort oder Begriff + Enter...'
+                        : isTeamMode
+                          ? 'Team-Zug: erste gültige Antwort zählt...'
+                          : 'Wort oder Begriff + Enter...'
                     }
                     className={`flex-1 min-w-0 rounded-2xl bg-[#070B18] border-2 px-4 py-4 text-lg sm:text-xl font-semibold text-slate-50 placeholder:text-slate-500 focus:outline-none ${
                       isFinalCheck
@@ -2138,6 +2760,19 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     </div>
                   )
                 )}
+                {teammatePreviewActive && (
+                  <div className="flex items-center gap-2 text-xs text-slate-300 px-1">
+                    <span
+                      className="w-2 h-2 rounded-full animate-pulse shrink-0"
+                      style={{ backgroundColor: previewSpeaker?.color || '#00F5D4' }}
+                    />
+                    <span className="text-slate-400 truncate">
+                      Teammitglied <strong className="text-slate-100">{previewSpeakerName}</strong>{' '}
+                      tippt:{' '}
+                      <span className="font-mono text-[#00F5D4]">{activePreviewText}</span>
+                    </span>
+                  </div>
+                )}
               </motion.form>
             ) : (
               /* Upgraded Live Thought Bubble ("Gedankenblase") while another player types */
@@ -2149,15 +2784,21 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       style={{ backgroundColor: bubbleAccentColor }}
                     />
                     <span className="truncate">
-                      {activePlayer
-                        ? isFinalCheck
-                          ? `${activePlayer.name} muss noch nachziehen`
-                          : activePreviewText.trim().length > 0
-                            ? `${activePlayer.name} tippt...`
-                            : isBubbleUrgent
-                              ? `${activePlayer.name} – wird knapp!`
-                              : `${activePlayer.name} überlegt...`
-                        : 'Nächster Zug...'}
+                      {isTeamMode && activeTeamMeta
+                        ? activePreviewText.trim().length > 0
+                          ? `${previewSpeakerName} (${activeTeamMeta.name}) tippt...`
+                          : isBubbleUrgent
+                            ? `${activeTeamMeta.name} – wird knapp!`
+                            : `${activeTeamMeta.name} überlegt...`
+                        : activePlayer
+                          ? isFinalCheck
+                            ? `${activePlayer.name} muss noch nachziehen`
+                            : activePreviewText.trim().length > 0
+                              ? `${activePlayer.name} tippt...`
+                              : isBubbleUrgent
+                                ? `${activePlayer.name} – wird knapp!`
+                                : `${activePlayer.name} überlegt...`
+                          : 'Nächster Zug...'}
                     </span>
                     {(activePlayer?.extraTurnsOwed ?? 0) > 0 && (
                       <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-violet-300 shrink-0">
@@ -2182,12 +2823,17 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       style={{ backgroundColor: bubbleAccentColor }}
                     />
                     <PlayerAvatar
-                      name={activePlayer?.name || '?'}
-                      color={activePlayer?.color || '#FF2A85'}
-                      avatar={activePlayer?.avatar}
+                      name={previewSpeaker?.name || activeTeamMeta?.name || '?'}
+                      color={previewSpeaker?.color || activeTeamMeta?.color || '#FF2A85'}
+                      avatar={previewSpeaker?.avatar}
+                      customAvatarUrl={previewSpeaker?.customAvatarUrl}
+                      equippedPet={previewSpeaker?.equippedPet}
+                      avatarAnimation={previewSpeaker?.avatarAnimation}
+                      avatarFrame={previewSpeaker?.avatarFrame}
+                      showPet
                       size="lg"
                       glow
-                      className="relative border-2"
+                      className="relative"
                     />
                   </div>
 
@@ -2430,6 +3076,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                             name={target.name}
                             color={target.color}
                             avatar={target.avatar}
+                            customAvatarUrl={target.customAvatarUrl}
                             size="xs"
                           />
                           <span>{target.name}</span>

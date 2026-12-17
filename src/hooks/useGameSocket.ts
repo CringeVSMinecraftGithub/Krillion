@@ -98,7 +98,19 @@ interface HttpGameResponse {
   transient?: boolean;
 }
 
-export function useGameSocket() {
+export interface UseGameSocketOptions {
+  authToken?: string | null;
+}
+
+function isPreviewAllowedForRoom(room: RoomStatePayload, playerId: string): boolean {
+  if (room.settings.teamMode) {
+    if (!room.activeTeam) return false;
+    return room.players.some((p) => p.id === playerId && p.team === room.activeTeam);
+  }
+  return playerId === room.activePlayerId;
+}
+
+export function useGameSocket(options?: UseGameSocketOptions) {
   const [playerToken] = useState<string>(() => getOrCreatePlayerToken());
   const [playerName, setPlayerNameState] = useState<string>(() => getInitialPlayerName());
   const [playerColor, setPlayerColorState] = useState<string>(() => getInitialPlayerColor());
@@ -122,7 +134,12 @@ export function useGameSocket() {
   const playerNameRef = useRef<string>(playerName);
   const playerColorRef = useRef<string>(playerColor);
   const playerAvatarRef = useRef<AvatarId | ''>(playerAvatar);
+  const authTokenRef = useRef<string | null>(options?.authToken ?? null);
   const transportRef = useRef<TransportMode>('detecting');
+
+  useEffect(() => {
+    authTokenRef.current = options?.authToken ?? null;
+  }, [options?.authToken]);
   const hasEverOpenedWsRef = useRef(false);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -240,18 +257,24 @@ export function useGameSocket() {
         const inc =
           nextState.typingPreview &&
           nextState.typingPreview.turnNumber === nextState.turnNumber &&
-          nextState.typingPreview.playerId === nextState.activePlayerId
+          isPreviewAllowedForRoom(nextState, nextState.typingPreview.playerId)
             ? nextState.typingPreview
             : null;
         const cur = liveTypingRef.current;
         if (
           (prevTurn !== null && prevTurn !== nextState.turnNumber) ||
           (cur &&
-            (cur.turnNumber !== nextState.turnNumber || cur.playerId !== nextState.activePlayerId))
+            (cur.turnNumber !== nextState.turnNumber ||
+              !isPreviewAllowedForRoom(nextState, cur.playerId)))
         ) {
           updateLiveTyping(inc);
         } else if (inc && (!cur || inc.updatedAt >= cur.updatedAt)) {
-          if (!cur || cur.text !== inc.text || cur.updatedAt !== inc.updatedAt) {
+          if (
+            !cur ||
+            cur.playerId !== inc.playerId ||
+            cur.text !== inc.text ||
+            cur.updatedAt !== inc.updatedAt
+          ) {
             updateLiveTyping(inc);
           }
         }
@@ -333,10 +356,14 @@ export function useGameSocket() {
       if (!roomStateRef.current) {
         autoRejoinPendingRef.current = true;
       }
+      const restoreHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (authTokenRef.current) {
+        restoreHeaders.Authorization = `Bearer ${authTokenRef.current}`;
+      }
       void fetch(apiUrl('/api/game'), {
         method: 'POST',
         cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
+        headers: restoreHeaders,
         body: JSON.stringify({
           type: 'join_room',
           roomCode: savedCode,
@@ -428,6 +455,7 @@ export function useGameSocket() {
             playerToken,
             ...(playerColorRef.current ? { color: playerColorRef.current } : {}),
             ...(playerAvatarRef.current ? { avatar: playerAvatarRef.current } : {}),
+            ...(authTokenRef.current ? { authToken: authTokenRef.current } : {}),
           })
         );
       }
@@ -464,7 +492,7 @@ export function useGameSocket() {
             currentRoom.phase === 'PLAYING' &&
             preview &&
             preview.turnNumber === currentRoom.turnNumber &&
-            preview.playerId === currentRoom.activePlayerId
+            isPreviewAllowedForRoom(currentRoom, preview.playerId)
           ) {
             const cur = liveTypingRef.current;
             if (
@@ -729,12 +757,17 @@ export function useGameSocket() {
       const epoch = sessionEpochRef.current;
 
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (authTokenRef.current) {
+          headers.Authorization = `Bearer ${authTokenRef.current}`;
+        }
+        const { authToken: _ignoredAuthToken, ...safePayload } = payload;
         const res = await fetch(apiUrl('/api/game'), {
           method: 'POST',
           cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
-            ...payload,
+            ...safePayload,
             playerToken,
             roomCode: requestCode,
           }),
@@ -803,6 +836,7 @@ export function useGameSocket() {
                 roomCode: data.state.code,
                 playerName: playerNameRef.current || 'Spieler',
                 playerToken,
+                ...(authTokenRef.current ? { authToken: authTokenRef.current } : {}),
               })
             );
           }
@@ -832,7 +866,11 @@ export function useGameSocket() {
         void sendHttpAction(msg as unknown as Record<string, unknown>);
         return true;
       }
-      ws.send(JSON.stringify(msg));
+      const outgoing =
+        msg.type === 'update_profile' && authTokenRef.current && !msg.authToken
+          ? { ...msg, authToken: authTokenRef.current }
+          : msg;
+      ws.send(JSON.stringify(outgoing));
       return true;
     },
     [sendHttpAction]
@@ -852,6 +890,7 @@ export function useGameSocket() {
         settings,
         ...(playerColorRef.current ? { color: playerColorRef.current } : {}),
         ...(playerAvatarRef.current ? { avatar: playerAvatarRef.current } : {}),
+        ...(authTokenRef.current ? { authToken: authTokenRef.current } : {}),
       });
     },
     [playerToken, sendMessage, setPlayerName]
@@ -876,6 +915,7 @@ export function useGameSocket() {
         playerToken,
         ...(playerColorRef.current ? { color: playerColorRef.current } : {}),
         ...(playerAvatarRef.current ? { avatar: playerAvatarRef.current } : {}),
+        ...(authTokenRef.current ? { authToken: authTokenRef.current } : {}),
       });
     },
     [playerToken, pushToast, sendMessage, setPlayerName]

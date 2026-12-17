@@ -226,6 +226,124 @@
   will-change: transform, opacity;
 }
 
+@keyframes avatar-glow-pulse {
+  0%, 100% {
+    transform: scale(0.98);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.9;
+  }
+}
+
+@keyframes avatar-shimmer-sweep {
+  0% {
+    transform: translate3d(-140%, -20%, 0) rotate(24deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  55% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(180%, 20%, 0) rotate(24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes avatar-aurora-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes avatar-bubble-bob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes pet-bob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-2deg);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) rotate(3deg);
+  }
+}
+
+.avatar-anim-glow_pulse {
+  position: relative;
+}
+
+.avatar-anim-glow_pulse::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  background: radial-gradient(circle, rgba(0, 245, 212, 0.55) 0%, rgba(0, 245, 212, 0) 70%);
+  pointer-events: none;
+  z-index: 0;
+  animation: avatar-glow-pulse 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.avatar-anim-aurora_ring {
+  position: relative;
+}
+
+.avatar-anim-aurora_ring::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  background: conic-gradient(from 0deg, #00F5D4, #38BDF8, #FF2A85, #FFB703, #00F5D4);
+  pointer-events: none;
+  z-index: 0;
+  animation: avatar-aurora-spin 5.5s linear infinite;
+  will-change: transform;
+}
+
+.avatar-anim-gold_shimmer-inner::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  width: 55%;
+  background: linear-gradient(90deg, transparent, rgba(253, 224, 71, 0.72), transparent);
+  pointer-events: none;
+  animation: avatar-shimmer-sweep 2.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.avatar-anim-bubble_bob {
+  animation: avatar-bubble-bob 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-pet-bob {
+  animation: pet-bob 2.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.avatar-frame-gold {
+  border-color: #FCD34D !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.55), 0 0 16px -2px rgba(251, 191, 36, 0.55);
+}
+
+.avatar-frame-prism {
+  border-color: #67E8F9 !important;
+  box-shadow: 0 0 0 1.5px rgba(0, 245, 212, 0.65), 0 0 0 3.5px rgba(255, 42, 133, 0.5), 0 0 18px -2px rgba(0, 245, 212, 0.5);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-turn-glow,
   .animate-thought-bob,
@@ -237,7 +355,12 @@
   .animate-ocean-mote,
   .animate-confetti-fall,
   .animate-score-float,
-  .animate-heart-break {
+  .animate-heart-break,
+  .avatar-anim-glow_pulse::before,
+  .avatar-anim-aurora_ring::before,
+  .avatar-anim-gold_shimmer-inner::after,
+  .avatar-anim-bubble_bob,
+  .animate-pet-bob {
     animation: none;
   }
 }

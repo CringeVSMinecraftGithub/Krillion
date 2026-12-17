@@ -4,6 +4,10 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { WebSocketServer } from 'ws';
+import { getBearerToken, isAllowedAuthOrigin } from './api/_http.ts';
+import authHandler from './api/auth.ts';
+import avatarHandler from './api/avatar.ts';
+import socialHandler from './api/social.ts';
 import { germanDict } from './server/germanDictionary.ts';
 import { ALL_PROMPTS_COUNT, warmupPromptVocabulary } from './server/promptBank.ts';
 import { RATE_LIMIT_ERROR_MESSAGE, checkRateLimit, getClientIp } from './server/rateLimit.ts';
@@ -22,11 +26,22 @@ import type { RoomSettings } from './src/shared/types.ts';
 
 async function bootstrap() {
   const app = express();
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   app.use((req, res, next) => {
-    const origin = req.headers.origin;
-    res.setHeader('Access-Control-Allow-Origin', origin ? String(origin) : '*');
+    const isAuthRoute =
+      req.path === '/api/auth' ||
+      req.path.startsWith('/api/auth/') ||
+      req.path === '/api/social' ||
+      req.path.startsWith('/api/social/');
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (isAuthRoute) {
+      if (origin && isAllowedAuthOrigin(req, origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+      }
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    }
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -103,6 +118,22 @@ async function bootstrap() {
         process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
       ),
     });
+  });
+
+  app.all('/api/auth', async (req, res) => {
+    await authHandler(req as unknown as Parameters<typeof authHandler>[0], res);
+  });
+
+  app.all('/api/social', async (req, res) => {
+    await socialHandler(req as unknown as Parameters<typeof socialHandler>[0], res);
+  });
+
+  app.get('/api/avatar', async (req, res) => {
+    await avatarHandler(req as unknown as Parameters<typeof avatarHandler>[0], res);
+  });
+
+  app.head('/api/avatar', async (req, res) => {
+    await avatarHandler(req as unknown as Parameters<typeof avatarHandler>[0], res);
   });
 
   app.get('/api/rooms', (_req, res) => {
@@ -247,12 +278,14 @@ async function bootstrap() {
         }
       }
 
+      const authToken = getBearerToken(req) ?? (typeof body.authToken === 'string' ? body.authToken : undefined);
+
       if (type === 'create_room') {
         const state = await roomManager.createRoomHttp(
           String(body.playerName || 'Spieler 1'),
           playerToken,
           body.settings as Partial<RoomSettings> | undefined,
-          { color: body.color, avatar: body.avatar }
+          { color: body.color, avatar: body.avatar, authToken }
         );
         res.json({ state });
         return;
@@ -263,7 +296,7 @@ async function bootstrap() {
           String(body.roomCode || ''),
           String(body.playerName || 'Spieler'),
           playerToken,
-          { color: body.color, avatar: body.avatar }
+          { color: body.color, avatar: body.avatar, authToken }
         );
         if (result.error || !result.state) {
           res.status(404).json({ error: result.error || 'Raum nicht gefunden.' });
@@ -277,7 +310,7 @@ async function bootstrap() {
       const outcome = await roomManager.handleActionHttp({
         roomCode,
         playerToken,
-        action: body,
+        action: authToken ? { ...body, authToken } : body,
       });
       if (outcome.left) {
         res.json({ left: true });

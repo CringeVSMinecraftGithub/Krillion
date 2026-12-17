@@ -104,6 +104,8 @@ interface RedisLikeClient {
   smembers(key: string): Promise<string[]>;
   hget(key: string, field: string): Promise<string | null>;
   hset(key: string, field: string, value: string): Promise<number>;
+  hsetnx(key: string, field: string, value: string): Promise<number>;
+  hgetall(key: string): Promise<Record<string, string>>;
   hdel(key: string, ...fields: string[]): Promise<number>;
   hvals(key: string): Promise<string[]>;
   lpush(key: string, ...values: string[]): Promise<number>;
@@ -255,6 +257,19 @@ async function getSqliteDb(): Promise<SqliteDb | null> {
             value_json TEXT NOT NULL,
             expires_at INTEGER NOT NULL
           );
+
+          CREATE TABLE IF NOT EXISTS kt_kv (
+            k TEXT PRIMARY KEY,
+            v TEXT NOT NULL,
+            expires_at INTEGER
+          );
+
+          CREATE TABLE IF NOT EXISTS kt_hash (
+            hk TEXT NOT NULL,
+            f TEXT NOT NULL,
+            v TEXT NOT NULL,
+            PRIMARY KEY (hk, f)
+          );
         `);
         // Safe migration for pre-existing rooms table without version column
         try {
@@ -279,6 +294,8 @@ interface FallbackStoreData {
   matches: MatchHistoryRecord[];
   presets: SavedPresetRecord[];
   nextId: number;
+  kv?: Record<string, { v: string; exp?: number }>;
+  hashes?: Record<string, Record<string, string>>;
 }
 
 const TMP_STORE_FILE = '/tmp/krilltiefe_store.json';
@@ -295,13 +312,24 @@ function loadFallbackStore(): FallbackStoreData {
           matches: Array.isArray(parsed.matches) ? parsed.matches : [],
           presets: Array.isArray(parsed.presets) ? parsed.presets : [],
           nextId: Number(parsed.nextId) || 1,
+          kv: parsed.kv && typeof parsed.kv === 'object' ? parsed.kv : {},
+          hashes: parsed.hashes && typeof parsed.hashes === 'object' ? parsed.hashes : {},
         };
       }
     }
   } catch {
     // Corrupted partial write — start clean
   }
-  return { rooms: {}, roomVersions: {}, stats: {}, matches: [], presets: [], nextId: 1 };
+  return {
+    rooms: {},
+    roomVersions: {},
+    stats: {},
+    matches: [],
+    presets: [],
+    nextId: 1,
+    kv: {},
+    hashes: {},
+  };
 }
 
 function saveFallbackStore(data: FallbackStoreData): void {
@@ -1073,6 +1101,244 @@ export function getStorageModeLabel(): string {
 
 export function isEphemeralServerlessStorage(): boolean {
   return getStorageModeLabel() === 'serverless-memory';
+}
+
+// ==================== GENERIC PERSISTENT KV & HASH PRIMITIVES ====================
+function normalizeHGetAllResult(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  if (Array.isArray(raw)) {
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      out[String(raw[i])] = String(raw[i + 1]);
+    }
+    return out;
+  }
+  if (typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (v !== undefined && v !== null) {
+        out[k] = String(v);
+      }
+    }
+  }
+  return out;
+}
+
+export async function kvGet(key: string): Promise<string | null> {
+  if (getKvRestConfig()) {
+    const raw = await kvRestCommand<string>(['GET', key]);
+    return typeof raw === 'string' ? raw : null;
+  }
+  if (getRedisUrl()) {
+    const raw = await runRedis((c) => c.get(key));
+    return typeof raw === 'string' ? raw : null;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    const row = db
+      .prepare('SELECT v, expires_at FROM kt_kv WHERE k = ?')
+      .get(key) as { v?: string; expires_at?: number | null } | undefined;
+    if (!row || typeof row.v !== 'string') return null;
+    if (typeof row.expires_at === 'number' && row.expires_at > 0 && row.expires_at <= Date.now()) {
+      db.prepare('DELETE FROM kt_kv WHERE k = ?').run(key);
+      return null;
+    }
+    return row.v;
+  }
+  const store = loadFallbackStore();
+  const entry = store.kv?.[key];
+  if (!entry) return null;
+  if (typeof entry.exp === 'number' && entry.exp > 0 && entry.exp <= Date.now()) {
+    if (store.kv) delete store.kv[key];
+    saveFallbackStore(store);
+    return null;
+  }
+  return entry.v;
+}
+
+export async function kvSet(key: string, value: string, ttlSec?: number): Promise<void> {
+  const safeTtl =
+    typeof ttlSec === 'number' && Number.isFinite(ttlSec) && ttlSec > 0
+      ? Math.max(1, Math.floor(ttlSec))
+      : undefined;
+
+  if (getKvRestConfig()) {
+    if (safeTtl) {
+      await kvRestCommand(['SET', key, value, 'EX', safeTtl]);
+    } else {
+      await kvRestCommand(['SET', key, value]);
+    }
+    return;
+  }
+  if (getRedisUrl()) {
+    await runRedis(async (c) => {
+      if (safeTtl) {
+        await c.set(key, value, 'EX', safeTtl);
+      } else {
+        await c.set(key, value);
+      }
+    });
+    return;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    const exp = safeTtl ? Date.now() + safeTtl * 1000 : null;
+    db.prepare(
+      `INSERT INTO kt_kv (k, v, expires_at) VALUES (?, ?, ?)
+       ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = excluded.expires_at`
+    ).run(key, value, exp);
+    return;
+  }
+  const store = loadFallbackStore();
+  store.kv = store.kv ?? {};
+  store.kv[key] = safeTtl ? { v: value, exp: Date.now() + safeTtl * 1000 } : { v: value };
+  saveFallbackStore(store);
+}
+
+export async function kvDel(key: string): Promise<void> {
+  if (getKvRestConfig()) {
+    await kvRestCommand(['DEL', key]);
+    return;
+  }
+  if (getRedisUrl()) {
+    await runRedis((c) => c.del(key));
+    return;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    db.prepare('DELETE FROM kt_kv WHERE k = ?').run(key);
+    db.prepare('DELETE FROM kt_hash WHERE hk = ?').run(key);
+    return;
+  }
+  const store = loadFallbackStore();
+  let changed = false;
+  if (store.kv && key in store.kv) {
+    delete store.kv[key];
+    changed = true;
+  }
+  if (store.hashes && key in store.hashes) {
+    delete store.hashes[key];
+    changed = true;
+  }
+  if (changed) {
+    saveFallbackStore(store);
+  }
+}
+
+export async function kvHGet(hashKey: string, field: string): Promise<string | null> {
+  if (getKvRestConfig()) {
+    const raw = await kvRestCommand<string>(['HGET', hashKey, field]);
+    return typeof raw === 'string' ? raw : null;
+  }
+  if (getRedisUrl()) {
+    const raw = await runRedis((c) => c.hget(hashKey, field));
+    return typeof raw === 'string' ? raw : null;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    const row = db
+      .prepare('SELECT v FROM kt_hash WHERE hk = ? AND f = ?')
+      .get(hashKey, field) as { v?: string } | undefined;
+    return typeof row?.v === 'string' ? row.v : null;
+  }
+  const store = loadFallbackStore();
+  const val = store.hashes?.[hashKey]?.[field];
+  return typeof val === 'string' ? val : null;
+}
+
+export async function kvHSet(hashKey: string, field: string, value: string): Promise<void> {
+  if (getKvRestConfig()) {
+    await kvRestCommand(['HSET', hashKey, field, value]);
+    return;
+  }
+  if (getRedisUrl()) {
+    await runRedis((c) => c.hset(hashKey, field, value));
+    return;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    db.prepare(
+      `INSERT INTO kt_hash (hk, f, v) VALUES (?, ?, ?)
+       ON CONFLICT(hk, f) DO UPDATE SET v = excluded.v`
+    ).run(hashKey, field, value);
+    return;
+  }
+  const store = loadFallbackStore();
+  store.hashes = store.hashes ?? {};
+  store.hashes[hashKey] = store.hashes[hashKey] ?? {};
+  store.hashes[hashKey][field] = value;
+  saveFallbackStore(store);
+}
+
+export async function kvHSetNX(hashKey: string, field: string, value: string): Promise<boolean> {
+  if (getKvRestConfig()) {
+    const res = await kvRestCommand<number>(['HSETNX', hashKey, field, value]);
+    return Number(res) === 1;
+  }
+  if (getRedisUrl()) {
+    const res = await runRedis((c) => c.hsetnx(hashKey, field, value));
+    return Number(res) === 1;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    const res = db
+      .prepare('INSERT OR IGNORE INTO kt_hash (hk, f, v) VALUES (?, ?, ?)')
+      .run(hashKey, field, value);
+    return Number(res.changes ?? 0) === 1;
+  }
+  const store = loadFallbackStore();
+  store.hashes = store.hashes ?? {};
+  store.hashes[hashKey] = store.hashes[hashKey] ?? {};
+  if (Object.prototype.hasOwnProperty.call(store.hashes[hashKey], field)) {
+    return false;
+  }
+  store.hashes[hashKey][field] = value;
+  saveFallbackStore(store);
+  return true;
+}
+
+export async function kvHDel(hashKey: string, field: string): Promise<void> {
+  if (getKvRestConfig()) {
+    await kvRestCommand(['HDEL', hashKey, field]);
+    return;
+  }
+  if (getRedisUrl()) {
+    await runRedis((c) => c.hdel(hashKey, field));
+    return;
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    db.prepare('DELETE FROM kt_hash WHERE hk = ? AND f = ?').run(hashKey, field);
+    return;
+  }
+  const store = loadFallbackStore();
+  if (store.hashes?.[hashKey]) {
+    delete store.hashes[hashKey][field];
+    saveFallbackStore(store);
+  }
+}
+
+export async function kvHGetAll(hashKey: string): Promise<Record<string, string>> {
+  if (getKvRestConfig()) {
+    const raw = await kvRestCommand<unknown>(['HGETALL', hashKey]);
+    return normalizeHGetAllResult(raw);
+  }
+  if (getRedisUrl()) {
+    const raw = await runRedis((c) => c.hgetall(hashKey));
+    return normalizeHGetAllResult(raw);
+  }
+  const db = await getSqliteDb();
+  if (db) {
+    const rows = db
+      .prepare('SELECT f, v FROM kt_hash WHERE hk = ?')
+      .all(hashKey) as Array<{ f: string; v: string }>;
+    const out: Record<string, string> = {};
+    for (const r of rows) {
+      out[String(r.f)] = String(r.v);
+    }
+    return out;
+  }
+  const store = loadFallbackStore();
+  return { ...(store.hashes?.[hashKey] ?? {}) };
 }
 
 function mapStatsRow(r: Record<string, unknown>): PlayerStatsRecord {

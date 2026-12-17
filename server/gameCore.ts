@@ -1,9 +1,12 @@
 import { customAlphabet } from 'nanoid';
 import type {
+  AvatarAnimationId,
+  AvatarFrameId,
   AvatarId,
   JokerType,
   MatchWinReason,
   MyRoundSubmission,
+  PetId,
   PlayerInfo,
   PlayerJoker,
   PublicRoomListing,
@@ -12,16 +15,27 @@ import type {
   RoomSettings,
   RoomStatePayload,
   RoundStage,
+  TeamId,
+  TeamState,
   TurnEventNotice,
   TurnWordEntry,
   TypingPreviewState,
   WordValidationResult,
 } from '../src/shared/types.ts';
 import {
-  AVATAR_IDS,
+  BASE_AVATAR_IDS,
   DEFAULT_ROOM_SETTINGS,
+  MIN_TEAM_PLAYERS,
   PLAYER_COLORS,
+  TEAM_TIMEOUT_MS,
 } from '../src/shared/types.ts';
+import { isValidTeamId, otherTeamId, safeCustomAvatarUrl } from '../src/shared/progression.ts';
+import {
+  isAvatarAllowedForProfile,
+  recordAccountMatchOutcome,
+  resolveVerifiedAccountProfile,
+  type VerifiedAccountProfile,
+} from './accountService.ts';
 import {
   getCategoryLabel,
   getPromptById,
@@ -47,12 +61,15 @@ import {
   MIN_TURN_AFTER_PENALTY_MS,
   POINT_STEAL_POINTS,
   TIME_PRESSURE_PENALTY_MS,
+  autoBalanceUnassignedTeams,
+  createInitialTeams,
   describeJokerUsage,
   formatNotReadyError,
   getUnreadyLobbyPlayers,
   maybeAwardJokerOnAcceptedWord,
   maybeAwardJokerOnLifeLost,
   normalizeTargetDepthMeters,
+  pickBalancedTeam,
   sanitizeTypingText,
   sortPlayersForRanking,
 } from './gameRules.ts';
@@ -68,14 +85,48 @@ const generateRoomCode = customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6);
 export { PLAYER_COLORS };
 
 const VALID_COLORS = new Set<string>(PLAYER_COLORS);
-const VALID_AVATARS = new Set<string>(AVATAR_IDS);
 
 function pickValidColor(raw: unknown): string | undefined {
   return typeof raw === 'string' && VALID_COLORS.has(raw) ? raw : undefined;
 }
 
-function pickValidAvatar(raw: unknown): AvatarId | undefined {
-  return typeof raw === 'string' && VALID_AVATARS.has(raw) ? (raw as AvatarId) : undefined;
+function pickValidAvatar(raw: unknown, verified?: VerifiedAccountProfile | null): AvatarId | undefined {
+  return isAvatarAllowedForProfile(raw, verified);
+}
+
+function applyVerifiedCosmetics(
+  player: {
+    accountId?: string;
+    customAvatarUrl?: string;
+    equippedPet?: PetId;
+    avatarAnimation?: AvatarAnimationId;
+    avatarFrame?: AvatarFrameId;
+  },
+  verified: VerifiedAccountProfile
+): boolean {
+  let changed = false;
+  if (player.accountId !== verified.accountId) {
+    player.accountId = verified.accountId;
+    changed = true;
+  }
+  const safeUrl = safeCustomAvatarUrl(verified.customAvatarUrl);
+  if (player.customAvatarUrl !== safeUrl) {
+    player.customAvatarUrl = safeUrl;
+    changed = true;
+  }
+  if (player.equippedPet !== verified.equippedPet) {
+    player.equippedPet = verified.equippedPet;
+    changed = true;
+  }
+  if (player.avatarAnimation !== verified.avatarAnimation) {
+    player.avatarAnimation = verified.avatarAnimation;
+    changed = true;
+  }
+  if (player.avatarFrame !== verified.avatarFrame) {
+    player.avatarFrame = verified.avatarFrame;
+    changed = true;
+  }
+  return changed;
 }
 
 export interface SerializablePlayer {
@@ -83,6 +134,12 @@ export interface SerializablePlayer {
   name: string;
   color: string;
   avatar?: AvatarId;
+  accountId?: string;
+  customAvatarUrl?: string;
+  equippedPet?: PetId;
+  avatarAnimation?: AvatarAnimationId;
+  avatarFrame?: AvatarFrameId;
+  team?: TeamId;
   isHost: boolean;
   connected: boolean;
   isReady: boolean;
@@ -125,6 +182,11 @@ export interface SerializableRoom {
   customPromptList: PromptDefinition[];
   currentRound: number;
   activePlayerId: string | null;
+  teams?: Record<TeamId, TeamState>;
+  activeTeam?: TeamId | null;
+  teamTimeoutEndsAt?: number;
+  teamTimeoutByTeam?: TeamId;
+  winningTeam?: TeamId;
   turnNumber: number;
   turnsOnCurrentPrompt: number;
   usedWordsInRound: TurnWordEntry[];
@@ -185,6 +247,12 @@ export function mergeRoomSettings(
         : typeof base.enableJokers === 'boolean'
           ? base.enableJokers
           : DEFAULT_ROOM_SETTINGS.enableJokers,
+    teamMode:
+      typeof patch.teamMode === 'boolean'
+        ? patch.teamMode
+        : typeof base.teamMode === 'boolean'
+          ? base.teamMode
+          : DEFAULT_ROOM_SETTINGS.teamMode,
     targetDepthMeters: normalizeTargetDepthMeters(
       patch.targetDepthMeters,
       base.targetDepthMeters ?? DEFAULT_ROOM_SETTINGS.targetDepthMeters
@@ -202,17 +270,21 @@ export async function createStoredRoom(
   playerName: string,
   playerToken: string,
   partialSettings?: Partial<RoomSettings>,
-  profile?: { color?: unknown; avatar?: unknown }
+  profile?: { color?: unknown; avatar?: unknown; authToken?: unknown }
 ): Promise<{ room: SerializableRoom; playerId: string }> {
   const settings = mergeRoomSettings(DEFAULT_ROOM_SETTINGS, partialSettings ?? {});
   const playerId = playerToken || generateRoomCode();
   const now = Date.now();
+  const verified = profile?.authToken
+    ? await resolveVerifiedAccountProfile(profile.authToken)
+    : null;
 
   const player: SerializablePlayer = {
     id: playerId,
-    name: sanitizeName(playerName) || 'Spieler 1',
-    color: pickValidColor(profile?.color) ?? PLAYER_COLORS[0],
-    avatar: pickValidAvatar(profile?.avatar) ?? AVATAR_IDS[0],
+    name: sanitizeName(playerName) || verified?.displayName || 'Spieler 1',
+    color: pickValidColor(profile?.color) ?? verified?.color ?? PLAYER_COLORS[0],
+    avatar: pickValidAvatar(profile?.avatar, verified) ?? verified?.avatar ?? BASE_AVATAR_IDS[0],
+    team: settings.teamMode ? 'A' : undefined,
     isHost: true,
     connected: true,
     isReady: true,
@@ -236,6 +308,9 @@ export async function createStoredRoom(
     lastSubmitAt: 0,
     lastSeenAt: now,
   };
+  if (verified) {
+    applyVerifiedCosmetics(player, verified);
+  }
 
   for (let attempt = 0; attempt < 10; attempt++) {
     const code = generateRoomCode();
@@ -307,7 +382,15 @@ export async function getAndAdvanceStoredRoom(
         const nextVer = loaded.version + 1;
         room.version = nextVer;
         room.updatedAt = Date.now();
-        await compareAndSwapRoomStateJson(code, loaded.version, nextVer, JSON.stringify(room));
+        const ok = await compareAndSwapRoomStateJson(
+          code,
+          loaded.version,
+          nextVer,
+          JSON.stringify(room)
+        );
+        if (ok && prevPhase !== 'GAME_OVER' && room.phase === 'GAME_OVER' && room.turnNumber > 0) {
+          await recordMatchIfFinished(room);
+        }
       }
       return { room, kicked: true };
     }
@@ -345,9 +428,12 @@ export async function joinStoredRoom(
   roomCode: string,
   playerName: string,
   playerToken: string,
-  profile?: { color?: unknown; avatar?: unknown }
+  profile?: { color?: unknown; avatar?: unknown; authToken?: unknown }
 ): Promise<{ room?: SerializableRoom; error?: string; notFound?: boolean }> {
   const code = roomCode.trim().toUpperCase();
+  const verified = profile?.authToken
+    ? await resolveVerifiedAccountProfile(profile.authToken)
+    : null;
 
   for (let attempt = 0; attempt <= MAX_CAS_RETRIES; attempt++) {
     const loaded = await loadRoomStateWithVersion(code);
@@ -362,13 +448,19 @@ export async function joinStoredRoom(
     const existing = room.players[playerToken];
     if (existing) {
       const cleanName = sanitizeName(playerName);
-      const validColor = pickValidColor(profile?.color);
-      const validAvatar = pickValidAvatar(profile?.avatar);
+      const validColor = pickValidColor(profile?.color) ?? verified?.color;
+      const validAvatar = pickValidAvatar(profile?.avatar, verified) ?? verified?.avatar;
       const nameChanged = Boolean(cleanName && cleanName !== existing.name);
       const colorChanged = Boolean(validColor && validColor !== existing.color);
       const avatarChanged = Boolean(validAvatar && validAvatar !== existing.avatar);
+      const cosmeticsChanged = verified ? applyVerifiedCosmetics(existing, verified) : false;
       const needsSave =
-        timerChanged || !existing.connected || nameChanged || colorChanged || avatarChanged;
+        timerChanged ||
+        !existing.connected ||
+        nameChanged ||
+        colorChanged ||
+        avatarChanged ||
+        cosmeticsChanged;
       existing.connected = true;
       existing.lastSeenAt = now;
       if (cleanName) existing.name = cleanName;
@@ -403,6 +495,7 @@ export async function joinStoredRoom(
     const usedColors = new Set(Object.values(room.players).map((p) => p.color));
     const color =
       pickValidColor(profile?.color) ??
+      verified?.color ??
       PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
       PLAYER_COLORS[room.playerOrder.length % PLAYER_COLORS.length];
     const usedAvatars = new Set(
@@ -411,19 +504,25 @@ export async function joinStoredRoom(
         .filter((a): a is AvatarId => Boolean(a))
     );
     const avatar =
-      pickValidAvatar(profile?.avatar) ??
-      AVATAR_IDS.find((a) => !usedAvatars.has(a)) ??
-      AVATAR_IDS[room.playerOrder.length % AVATAR_IDS.length];
+      pickValidAvatar(profile?.avatar, verified) ??
+      verified?.avatar ??
+      BASE_AVATAR_IDS.find((a) => !usedAvatars.has(a)) ??
+      BASE_AVATAR_IDS[room.playerOrder.length % BASE_AVATAR_IDS.length];
 
     const isMidGame = room.phase !== 'LOBBY';
     const cleanName =
-      sanitizeName(playerName) || `Spieler ${Object.keys(room.players).length + 1}`;
+      sanitizeName(playerName) ||
+      verified?.displayName ||
+      `Spieler ${Object.keys(room.players).length + 1}`;
+    const assignedTeam =
+      room.settings.teamMode && !isMidGame ? pickBalancedTeam(Object.values(room.players)) : undefined;
 
-    room.players[playerToken] = {
+    const newPlayer: SerializablePlayer = {
       id: playerToken,
       name: cleanName,
       color,
       avatar,
+      team: assignedTeam,
       isHost: Object.keys(room.players).length === 0,
       connected: true,
       isReady: false,
@@ -447,6 +546,10 @@ export async function joinStoredRoom(
       lastSubmitAt: 0,
       lastSeenAt: now,
     };
+    if (verified) {
+      applyVerifiedCosmetics(newPlayer, verified);
+    }
+    room.players[playerToken] = newPlayer;
     if (!room.playerOrder.includes(playerToken)) {
       room.playerOrder.push(playerToken);
     }
@@ -499,7 +602,8 @@ function normalizeLoadedRoom(room: SerializableRoom, version: number): Serializa
   room.settings = mergeRoomSettings(DEFAULT_ROOM_SETTINGS, room.settings ?? {});
   for (const p of Object.values(room.players ?? {})) {
     if (p.isHost) p.isReady = true;
-    p.avatar = pickValidAvatar(p.avatar);
+    p.customAvatarUrl = safeCustomAvatarUrl(p.customAvatarUrl);
+    if (!isValidTeamId(p.team)) p.team = undefined;
     if (typeof p.bestStreak !== 'number') p.bestStreak = 0;
     if (typeof p.jokersUsedCount !== 'number') p.jokersUsedCount = 0;
     if (typeof p.closestSaveMs !== 'number') p.closestSaveMs = undefined;
@@ -508,7 +612,35 @@ function normalizeLoadedRoom(room: SerializableRoom, version: number): Serializa
     if (typeof p.doublePointsActive !== 'boolean') p.doublePointsActive = false;
     if (typeof p.timePenaltyMs !== 'number') p.timePenaltyMs = 0;
   }
+  if (room.settings.teamMode && room.phase === 'LOBBY') {
+    autoBalanceUnassignedTeams(Object.values(room.players ?? {}));
+  }
   return room;
+}
+
+function getTeamMembers(room: SerializableRoom, team: TeamId): SerializablePlayer[] {
+  return room.playerOrder
+    .map((id) => room.players[id])
+    .filter((p): p is SerializablePlayer => Boolean(p) && !p.isSpectator && p.team === team);
+}
+
+function getAliveTeamIds(room: SerializableRoom): TeamId[] {
+  if (!room.teams) return [];
+  const alive: TeamId[] = [];
+  for (const id of ['A', 'B'] as TeamId[]) {
+    if (room.teams[id].lives > 0 && getTeamMembers(room, id).length > 0) {
+      alive.push(id);
+    }
+  }
+  return alive;
+}
+
+function canPlayerActOnTurn(room: SerializableRoom, player: SerializablePlayer): boolean {
+  if (room.phase !== 'PLAYING' || player.eliminated || player.isSpectator) return false;
+  if (room.settings.teamMode && room.activeTeam) {
+    return player.team === room.activeTeam;
+  }
+  return room.activePlayerId === player.id;
 }
 
 function getParticipantCount(room: SerializableRoom): number {
@@ -631,11 +763,100 @@ function advanceAfterTurnCompletedSync(
   startTurnOnRoom(room, now);
 }
 
+function startTeamTurnOnRoom(
+  room: SerializableRoom,
+  now = Date.now(),
+  forcedTeam?: TeamId
+): void {
+  if (!room.teams) {
+    room.teams = createInitialTeams(room.settings.startingLives);
+  }
+  const aliveTeams = getAliveTeamIds(room);
+  if (aliveTeams.length <= 1) {
+    room.winningTeam = aliveTeams[0];
+    finishMatchSync(room, 'last_standing');
+    return;
+  }
+  let nextTeam: TeamId;
+  if (forcedTeam && aliveTeams.includes(forcedTeam)) {
+    nextTeam = forcedTeam;
+  } else if (room.activeTeam) {
+    const opp = otherTeamId(room.activeTeam);
+    nextTeam = aliveTeams.includes(opp) ? opp : aliveTeams[0];
+  } else {
+    nextTeam = 'A';
+  }
+  const team = room.teams[nextTeam];
+  const members = getTeamMembers(room, nextTeam);
+  const baseTurnMs = room.settings.turnDurationSec * 1000;
+  const penaltyMs = Math.max(0, team.timePenaltyMs || 0);
+  if (penaltyMs > 0) team.timePenaltyMs = 0;
+  const turnMs =
+    penaltyMs > 0 ? Math.max(MIN_TURN_AFTER_PENALTY_MS, baseTurnMs - penaltyMs) : baseTurnMs;
+
+  room.activeTeam = nextTeam;
+  room.activePlayerId = members[0]?.id ?? null;
+  room.turnNumber += 1;
+  room.phase = 'PLAYING';
+  room.typingPreview = undefined;
+  room.turnDurationMs = turnMs;
+  room.turnEndsAt = now + turnMs;
+  room.pausedRemainingMs = undefined;
+  room.teamTimeoutEndsAt = undefined;
+  room.teamTimeoutByTeam = undefined;
+
+  for (const p of Object.values(room.players)) {
+    if (p.isSpectator || p.eliminated) {
+      p.roundStatus = 'ausgeschieden';
+    } else if (p.team === nextTeam) {
+      p.roundStatus = 'aktiv';
+      p.wrongAttemptsThisRound = 0;
+    } else {
+      p.roundStatus = 'wartend';
+    }
+  }
+  room.updatedAt = now;
+}
+
+function advanceAfterTeamTurnSync(
+  room: SerializableRoom,
+  actingTeam: TeamId,
+  now: number
+): void {
+  const opp = otherTeamId(actingTeam);
+  if (room.roundStage === 'FINAL_CHECK') {
+    const aliveTeams = getAliveTeamIds(room);
+    if (aliveTeams.length <= 1) {
+      room.winningTeam = aliveTeams[0];
+      finishMatchSync(room, 'last_standing');
+      return;
+    }
+    if (!advancePromptOnRoom(room)) {
+      finishMatchSync(room, 'rounds_finished');
+      return;
+    }
+    startTeamTurnOnRoom(room, now, opp);
+    return;
+  }
+  startTeamTurnOnRoom(room, now, opp);
+}
+
 function startTurnOnRoom(
   room: SerializableRoom,
   now = Date.now(),
   forcedNextId?: string
 ): void {
+  if (room.settings.teamMode) {
+    const forcedTeam =
+      forcedNextId && isValidTeamId(forcedNextId)
+        ? forcedNextId
+        : forcedNextId
+          ? room.players[forcedNextId]?.team
+          : undefined;
+    startTeamTurnOnRoom(room, now, forcedTeam);
+    return;
+  }
+
   room.roundStage = room.roundStage ?? 'NORMAL';
   room.finalCheckPendingIds = (room.finalCheckPendingIds ?? []).filter((id) => {
     const p = room.players[id];
@@ -718,6 +939,7 @@ async function recordMatchIfFinished(room: SerializableRoom): Promise<void> {
     room.winnerId
   );
   const winner = sorted[0];
+  const isTeam = Boolean(room.settings.teamMode && room.winningTeam);
   if (sorted.length > 0 && room.turnNumber > 0) {
     await recordMatchCompletionAsync({
       roomCode: room.code,
@@ -728,7 +950,24 @@ async function recordMatchIfFinished(room: SerializableRoom): Promise<void> {
         playerName: p.name,
         score: p.score,
         depthMeters: p.depthMeters,
-        isWinner: p.id === winner?.id,
+        isWinner: isTeam ? p.team === room.winningTeam : p.id === winner?.id,
+      })),
+    });
+    await recordAccountMatchOutcome({
+      teamMode: isTeam,
+      winningTeam: room.winningTeam,
+      participants: sorted.map((p) => ({
+        accountId: p.accountId,
+        team: p.team,
+        isWinner: isTeam ? p.team === room.winningTeam : p.id === winner?.id,
+        eliminated: p.eliminated,
+        score: p.score,
+        depthMeters: p.depthMeters,
+        correctWordsTotal: p.correctWordsTotal,
+        krillionCount: p.krillionCount,
+        bestStreak: p.bestStreak ?? p.streak ?? 0,
+        jokersUsedCount: p.jokersUsedCount ?? 0,
+        closestSaveMs: p.closestSaveMs,
       })),
     });
   }
@@ -740,10 +979,33 @@ function finishMatchSync(room: SerializableRoom, reason?: MatchWinReason): void 
   room.turnDurationMs = undefined;
   room.countdownEndsAt = undefined;
   room.pausedRemainingMs = undefined;
+  room.teamTimeoutEndsAt = undefined;
+  room.teamTimeoutByTeam = undefined;
   room.typingPreview = undefined;
   room.activePlayerId = null;
 
   const participants = Object.values(room.players).filter((p) => !p.isSpectator);
+  if (room.settings.teamMode && room.teams) {
+    if (!room.winningTeam) {
+      const tA = room.teams.A;
+      const tB = room.teams.B;
+      if (tA.lives <= 0 && tB.lives > 0) room.winningTeam = 'B';
+      else if (tB.lives <= 0 && tA.lives > 0) room.winningTeam = 'A';
+      else if (tA.score !== tB.score) room.winningTeam = tA.score > tB.score ? 'A' : 'B';
+      else room.winningTeam = tA.lives >= tB.lives ? 'A' : 'B';
+    }
+    const aliveTeams = getAliveTeamIds(room);
+    room.winReason =
+      reason ?? room.winReason ?? (aliveTeams.length <= 1 ? 'last_standing' : 'rounds_finished');
+    if (!room.winnerId && room.winningTeam) {
+      const winMembers = getTeamMembers(room, room.winningTeam).sort((a, b) => b.score - a.score);
+      room.winnerId = winMembers[0]?.id;
+    }
+    room.activeTeam = null;
+    room.updatedAt = Date.now();
+    return;
+  }
+
   const alive = getAlivePlayers(room);
   room.winReason =
     reason ??
@@ -763,6 +1025,21 @@ function advanceTimersSync(room: SerializableRoom): boolean {
   const now = Date.now();
   let changed = false;
 
+  if (
+    room.phase === 'PAUSED' &&
+    room.teamTimeoutEndsAt &&
+    now >= room.teamTimeoutEndsAt
+  ) {
+    const remaining = Math.max(1500, room.pausedRemainingMs ?? room.settings.turnDurationSec * 1000);
+    room.teamTimeoutEndsAt = undefined;
+    room.teamTimeoutByTeam = undefined;
+    room.pausedRemainingMs = undefined;
+    room.turnEndsAt = now + remaining;
+    room.phase = 'PLAYING';
+    room.updatedAt = now;
+    changed = true;
+  }
+
   if (room.phase === 'COUNTDOWN' && room.countdownEndsAt && now >= room.countdownEndsAt) {
     room.phase = 'PLAYING';
     room.countdownEndsAt = undefined;
@@ -774,6 +1051,53 @@ function advanceTimersSync(room: SerializableRoom): boolean {
     room.roundStage = room.roundStage ?? 'NORMAL';
     room.finalCheckPendingIds = room.finalCheckPendingIds ?? [];
     room.typingPreview = undefined;
+
+    if (room.settings.teamMode && room.teams && room.activeTeam) {
+      const teamId = room.activeTeam;
+      const team = room.teams[teamId];
+      const opp = otherTeamId(teamId);
+      team.lives = Math.max(0, team.lives - 1);
+      team.extraTurnsOwed = 0;
+      const members = getTeamMembers(room, teamId);
+      for (const m of members) m.streak = 0;
+      const isOut = team.lives <= 0;
+      if (isOut) {
+        for (const m of members) {
+          m.eliminated = true;
+          m.roundStatus = 'ausgeschieden';
+        }
+      } else if (members.length > 0) {
+        const pick = members[Math.floor(Math.random() * members.length)];
+        pick.jokers = pick.jokers ?? [];
+        const catchUp = maybeAwardJokerOnLifeLost({
+          enableJokers: Boolean(room.settings.enableJokers),
+          currentJokers: pick.jokers,
+          livesRemaining: team.lives,
+          participantCount: getParticipantCount(room),
+          teamMode: true,
+          now,
+        });
+        if (catchUp) pick.jokers.push(catchUp);
+      }
+      room.lastTurnEvent = {
+        id: room.eventCounter++,
+        type: isOut ? 'eliminated' : 'life_lost',
+        playerId: room.activePlayerId ?? teamId,
+        playerName: team.name,
+      };
+      if (isOut) {
+        room.winningTeam = opp;
+        finishMatchSync(room, 'last_standing');
+      } else if (room.roundStage === 'NORMAL') {
+        room.roundStage = 'FINAL_CHECK';
+        startTeamTurnOnRoom(room, now, opp);
+      } else if (!advancePromptOnRoom(room)) {
+        finishMatchSync(room, 'rounds_finished');
+      } else {
+        startTeamTurnOnRoom(room, now, opp);
+      }
+      return true;
+    }
 
     const active = room.activePlayerId ? room.players[room.activePlayerId] : undefined;
     if (active) {
@@ -889,7 +1213,15 @@ export async function handleStoredRoomAction(params: {
         const nextVer = loaded.version + 1;
         room.version = nextVer;
         room.updatedAt = Date.now();
-        await compareAndSwapRoomStateJson(code, loaded.version, nextVer, JSON.stringify(room));
+        const ok = await compareAndSwapRoomStateJson(
+          code,
+          loaded.version,
+          nextVer,
+          JSON.stringify(room)
+        );
+        if (ok && prevPhase !== 'GAME_OVER' && room.phase === 'GAME_OVER' && room.turnNumber > 0) {
+          await recordMatchIfFinished(room);
+        }
       }
       return { kicked: true, error: 'Du bist nicht mehr in diesem Raum.' };
     }
@@ -936,6 +1268,16 @@ export async function handleStoredRoomAction(params: {
             nextHost.isReady = true;
           }
         }
+        if (room.settings.teamMode && (room.phase === 'PLAYING' || room.phase === 'PAUSED')) {
+          const aliveTeams = getAliveTeamIds(room);
+          if (aliveTeams.length <= 1) {
+            room.winningTeam = aliveTeams[0];
+            finishMatchSync(room, 'last_standing');
+          } else if (wasActive && room.activeTeam) {
+            room.activePlayerId = getTeamMembers(room, room.activeTeam)[0]?.id ?? null;
+          }
+          break;
+        }
         if (wasActive) {
           room.typingPreview = undefined;
           const alive = getAlivePlayers(room);
@@ -973,6 +1315,12 @@ export async function handleStoredRoomAction(params: {
       }
 
       case 'update_profile': {
+        const verified = params.action.authToken
+          ? await resolveVerifiedAccountProfile(params.action.authToken)
+          : null;
+        if (verified && applyVerifiedCosmetics(player, verified)) {
+          mutated = true;
+        }
         if (typeof params.action.name === 'string') {
           const clean = sanitizeName(params.action.name);
           if (clean && clean !== player.name) {
@@ -985,7 +1333,7 @@ export async function handleStoredRoomAction(params: {
           player.color = validColor;
           mutated = true;
         }
-        const validAvatar = pickValidAvatar(params.action.avatar);
+        const validAvatar = pickValidAvatar(params.action.avatar, verified);
         if (validAvatar && validAvatar !== player.avatar) {
           player.avatar = validAvatar;
           mutated = true;
@@ -1000,6 +1348,72 @@ export async function handleStoredRoomAction(params: {
         }
         break;
 
+      case 'set_team': {
+        if (room.phase !== 'LOBBY') {
+          error = 'Teams können nur in der Lobby gewechselt werden.';
+          break;
+        }
+        if (!room.settings.teamMode) {
+          error = 'Teammodus ist nicht aktiviert.';
+          break;
+        }
+        const nextTeam = params.action.team;
+        if (!isValidTeamId(nextTeam)) {
+          error = 'Ungültiges Team.';
+          break;
+        }
+        const targetId =
+          typeof params.action.targetPlayerId === 'string' && params.action.targetPlayerId
+            ? params.action.targetPlayerId
+            : player.id;
+        if (targetId !== player.id && !player.isHost) {
+          error = 'Nur der Host kann andere Spieler verschieben.';
+          break;
+        }
+        const target = room.players[targetId];
+        if (!target) {
+          error = 'Spieler nicht gefunden.';
+          break;
+        }
+        if (target.team !== nextTeam) {
+          target.team = nextTeam;
+          mutated = true;
+        }
+        break;
+      }
+
+      case 'team_timeout': {
+        if (!room.settings.teamMode || !room.teams) {
+          error = 'Team-Auszeit ist nur im Teammodus verfügbar.';
+          break;
+        }
+        if (room.phase !== 'PLAYING' || player.isSpectator || !player.team) {
+          error = 'Auszeit nur während des laufenden Spiels möglich.';
+          break;
+        }
+        const team = room.teams[player.team];
+        if (!team || team.timeoutsRemaining <= 0) {
+          error = 'Euer Team hat seine Auszeit bereits verbraucht.';
+          break;
+        }
+        team.timeoutsRemaining -= 1;
+        room.pausedRemainingMs = Math.max(1500, (room.turnEndsAt ?? now) - now);
+        room.turnEndsAt = undefined;
+        room.typingPreview = undefined;
+        room.phase = 'PAUSED';
+        room.teamTimeoutEndsAt = now + TEAM_TIMEOUT_MS;
+        room.teamTimeoutByTeam = team.id;
+        room.lastTurnEvent = {
+          id: room.eventCounter++,
+          type: 'team_timeout',
+          playerId: player.id,
+          playerName: team.name,
+          message: `${team.name} nimmt eine 30s-Auszeit zum Besprechen!`,
+        };
+        mutated = true;
+        break;
+      }
+
       case 'update_settings': {
         if (!player.isHost) {
           error = 'Nur der Host darf Einstellungen ändern.';
@@ -1009,10 +1423,14 @@ export async function handleStoredRoomAction(params: {
           error = 'Einstellungen nur in der Lobby änderbar.';
           break;
         }
-        room.settings = mergeRoomSettings(
+        const nextSettings = mergeRoomSettings(
           room.settings,
           (params.action.settings as Partial<RoomSettings>) ?? {}
         );
+        room.settings = nextSettings;
+        if (nextSettings.teamMode) {
+          autoBalanceUnassignedTeams(Object.values(room.players));
+        }
         mutated = true;
         break;
       }
@@ -1026,7 +1444,21 @@ export async function handleStoredRoomAction(params: {
           error = 'Das Spiel läuft bereits.';
           break;
         }
-        const unready = getUnreadyLobbyPlayers(Object.values(room.players));
+        const allPlayers = Object.values(room.players);
+        if (room.settings.teamMode) {
+          if (allPlayers.length < MIN_TEAM_PLAYERS) {
+            error = `Für eine Teamrunde müssen mindestens ${MIN_TEAM_PLAYERS} Spieler in der Lobby sein.`;
+            break;
+          }
+          autoBalanceUnassignedTeams(allPlayers);
+          const countA = allPlayers.filter((p) => p.team === 'A').length;
+          const countB = allPlayers.filter((p) => p.team === 'B').length;
+          if (countA === 0 || countB === 0) {
+            error = 'In beiden Teams muss mindestens 1 Spieler sein.';
+            break;
+          }
+        }
+        const unready = getUnreadyLobbyPlayers(allPlayers);
         if (unready.length > 0) {
           error = formatNotReadyError(unready);
           break;
@@ -1035,7 +1467,6 @@ export async function handleStoredRoomAction(params: {
           ...room.settings,
           totalRounds: Math.max(room.settings.totalRounds, 50),
         });
-        // Persist IDs + custom prompts only so built-in structuralCheck functions are re-hydrated cleanly
         room.promptIds = prompts.map((p) => p.id);
         room.customPromptList = prompts.filter((p) => p.category === 'eigene');
         room.currentRound = 1;
@@ -1048,9 +1479,16 @@ export async function handleStoredRoomAction(params: {
         room.typingPreview = undefined;
         room.winnerId = undefined;
         room.winReason = undefined;
+        room.winningTeam = undefined;
+        room.activeTeam = null;
+        room.teamTimeoutEndsAt = undefined;
+        room.teamTimeoutByTeam = undefined;
+        room.teams = room.settings.teamMode
+          ? createInitialTeams(room.settings.startingLives)
+          : undefined;
         room.activePlayerId = null;
 
-        for (const p of Object.values(room.players)) {
+        for (const p of allPlayers) {
           p.lives = room.settings.startingLives;
           p.maxLives = room.settings.startingLives;
           p.eliminated = false;
@@ -1093,23 +1531,31 @@ export async function handleStoredRoomAction(params: {
           room.pausedRemainingMs = Math.max(1000, room.turnEndsAt - now);
           room.turnEndsAt = undefined;
           room.typingPreview = undefined;
+          room.teamTimeoutEndsAt = undefined;
+          room.teamTimeoutByTeam = undefined;
           room.phase = 'PAUSED';
           mutated = true;
         }
         break;
 
-      case 'resume_game':
-        if (!player.isHost) {
-          error = 'Nur Host';
+      case 'resume_game': {
+        const canResumeTimeout = Boolean(
+          room.teamTimeoutByTeam && player.team === room.teamTimeoutByTeam
+        );
+        if (!player.isHost && !canResumeTimeout) {
+          error = 'Nur Host oder das pausierende Team';
           break;
         }
         if (room.phase === 'PAUSED' && room.pausedRemainingMs) {
           room.turnEndsAt = now + room.pausedRemainingMs;
           room.pausedRemainingMs = undefined;
+          room.teamTimeoutEndsAt = undefined;
+          room.teamTimeoutByTeam = undefined;
           room.phase = 'PLAYING';
           mutated = true;
         }
         break;
+      }
 
       case 'end_round_early':
         if (!player.isHost) {
@@ -1147,6 +1593,11 @@ export async function handleStoredRoomAction(params: {
         room.turnNumber = 0;
         room.turnsOnCurrentPrompt = 0;
         room.activePlayerId = null;
+        room.activeTeam = null;
+        room.teams = undefined;
+        room.winningTeam = undefined;
+        room.teamTimeoutEndsAt = undefined;
+        room.teamTimeoutByTeam = undefined;
         room.usedWordsInRound = [];
         room.lastTurnEvent = undefined;
         room.typingPreview = undefined;
@@ -1194,7 +1645,15 @@ export async function handleStoredRoomAction(params: {
           room.finalCheckPendingIds = (room.finalCheckPendingIds ?? []).filter(
             (id) => id !== targetId
           );
-          if (wasActive) {
+          if (room.settings.teamMode && (room.phase === 'PLAYING' || room.phase === 'PAUSED')) {
+            const aliveTeams = getAliveTeamIds(room);
+            if (aliveTeams.length <= 1) {
+              room.winningTeam = aliveTeams[0];
+              finishMatchSync(room, 'last_standing');
+            } else if (wasActive && room.activeTeam) {
+              room.activePlayerId = getTeamMembers(room, room.activeTeam)[0]?.id ?? null;
+            }
+          } else if (wasActive) {
             room.typingPreview = undefined;
             const alive = getAlivePlayers(room);
             const participants = getParticipantCount(room);
@@ -1229,7 +1688,7 @@ export async function handleStoredRoomAction(params: {
           error = 'Gerade läuft kein Zug.';
           break;
         }
-        if (room.activePlayerId !== player.id) {
+        if (!canPlayerActOnTurn(room, player)) {
           wordFeedback = {
             accepted: false,
             word: rawWord,
@@ -1237,7 +1696,9 @@ export async function handleStoredRoomAction(params: {
             rarityTier: 'ungueltig',
             points: 0,
             depthMeters: 0,
-            reason: 'Du bist gerade nicht am Zug!',
+            reason: room.settings.teamMode
+              ? 'Dein Team ist gerade nicht am Zug!'
+              : 'Du bist gerade nicht am Zug!',
           };
           break;
         }
@@ -1286,7 +1747,7 @@ export async function handleStoredRoomAction(params: {
         }
         if (
           room.phase !== 'PLAYING' ||
-          room.activePlayerId !== player.id ||
+          !canPlayerActOnTurn(room, player) ||
           room.turnNumber !== submittedTurnNumber
         ) {
           break;
@@ -1329,8 +1790,15 @@ export async function handleStoredRoomAction(params: {
           result,
         };
 
-        const wasDoubled = Boolean(player.doublePointsActive);
-        if (wasDoubled) player.doublePointsActive = false;
+        const activeTeamObj =
+          room.settings.teamMode && room.teams && player.team
+            ? room.teams[player.team]
+            : undefined;
+        const wasDoubled = Boolean(player.doublePointsActive || activeTeamObj?.doublePointsActive);
+        if (wasDoubled) {
+          player.doublePointsActive = false;
+          if (activeTeamObj) activeTeamObj.doublePointsActive = false;
+        }
         const finalPoints = wasDoubled ? result.points * 2 : result.points;
         const finalDepthDelta = finalPoints * 10;
         const finalResult: WordValidationResult = wasDoubled
@@ -1354,6 +1822,10 @@ export async function handleStoredRoomAction(params: {
 
         player.score += finalPoints;
         player.depthMeters = player.score * 10;
+        if (activeTeamObj) {
+          activeTeamObj.score += finalPoints;
+          activeTeamObj.depthMeters = activeTeamObj.score * 10;
+        }
         player.streak = (player.streak ?? 0) + 1;
         if (player.streak > (player.bestStreak ?? 0)) {
           player.bestStreak = player.streak;
@@ -1391,8 +1863,9 @@ export async function handleStoredRoomAction(params: {
           enableJokers: Boolean(room.settings.enableJokers),
           currentJokers: player.jokers,
           tier: finalResult.rarityTier,
-          lives: player.lives,
+          lives: activeTeamObj ? activeTeamObj.lives : player.lives,
           participantCount: getParticipantCount(room),
+          teamMode: Boolean(room.settings.teamMode),
         });
         if (awarded) player.jokers.push(awarded);
 
@@ -1411,7 +1884,18 @@ export async function handleStoredRoomAction(params: {
 
         const doneNow = Date.now();
         const targetDepth = room.settings.targetDepthMeters;
-        if (targetDepth > 0 && player.depthMeters >= targetDepth) {
+        if (activeTeamObj) {
+          if (targetDepth > 0 && activeTeamObj.depthMeters >= targetDepth) {
+            room.winningTeam = activeTeamObj.id;
+            room.winnerId = player.id;
+            finishMatchSync(room, 'depth_reached');
+          } else if (activeTeamObj.extraTurnsOwed > 0) {
+            activeTeamObj.extraTurnsOwed -= 1;
+            startTeamTurnOnRoom(room, doneNow, activeTeamObj.id);
+          } else {
+            advanceAfterTeamTurnSync(room, activeTeamObj.id, doneNow);
+          }
+        } else if (targetDepth > 0 && player.depthMeters >= targetDepth) {
           room.winnerId = player.id;
           finishMatchSync(room, 'depth_reached');
         } else if ((player.extraTurnsOwed ?? 0) > 0 && !isPlayerSafeThisRound(room, player)) {
@@ -1427,12 +1911,13 @@ export async function handleStoredRoomAction(params: {
       }
 
       case 'typing_preview': {
-        if (room.phase !== 'PLAYING' || room.activePlayerId !== player.id) break;
+        if (!canPlayerActOnTurn(room, player)) break;
         const text = sanitizeTypingText(params.action.text);
         const prev = room.typingPreview;
         if (!prev || prev.playerId !== player.id || prev.turnNumber !== room.turnNumber || prev.text !== text) {
           room.typingPreview = {
             playerId: player.id,
+            playerName: player.name,
             text,
             turnNumber: room.turnNumber,
             updatedAt: now,
@@ -1464,6 +1949,119 @@ export async function handleStoredRoomAction(params: {
         }
         const joker = player.jokers[idx];
         const jokerType: JokerType = joker.type;
+        if (room.settings.teamMode && room.teams && player.team) {
+          const ownTeam = room.teams[player.team];
+          const oppId = otherTeamId(player.team);
+          const oppTeam = room.teams[oppId];
+          const isTeamTurn = room.activeTeam === player.team;
+          if (jokerType === 'reverse_order' || jokerType === 'safe_round') {
+            error = 'Dieser Joker ist in Teamrunden nicht verfügbar.';
+            break;
+          }
+          if ((jokerType === 'skip_pass' || jokerType === 'hot_potato' || jokerType === 'swap_prompt' || jokerType === 'extra_time') && !isTeamTurn) {
+            error = 'Diesen Joker kannst du nur einsetzen, wenn dein Team dran ist.';
+            break;
+          }
+          if (jokerType === 'swap_prompt' && getPromptPool(room).length <= 1) {
+            error = 'Keine andere Frage zum Tauschen verfügbar.';
+            break;
+          }
+          if (jokerType === 'extra_life' && ownTeam.lives >= MAX_PLAYER_LIVES) {
+            error = `Euer Team hat bereits ${MAX_PLAYER_LIVES} Leben.`;
+            break;
+          }
+          if (jokerType === 'double_points' && ownTeam.doublePointsActive) {
+            error = '2× Tiefe ist für euer Team bereits aktiv!';
+            break;
+          }
+          if (jokerType === 'double_turn' && oppTeam.extraTurnsOwed >= 1) {
+            error = `${oppTeam.name} ist schon im Doppelzug.`;
+            break;
+          }
+          const activeRemaining = room.turnEndsAt ? Math.max(0, room.turnEndsAt - now) : 0;
+          if (jokerType === 'time_pressure') {
+            if (room.activeTeam === oppId && activeRemaining <= MIN_TURN_AFTER_PENALTY_MS) {
+              error = `${oppTeam.name} hat kaum noch Zeit übrig.`;
+              break;
+            }
+            if (room.activeTeam !== oppId && oppTeam.timePenaltyMs > 0) {
+              error = `${oppTeam.name} steht bereits unter Zeitdruck.`;
+              break;
+            }
+          }
+          if (jokerType === 'point_steal' && oppTeam.score <= 0) {
+            error = `${oppTeam.name} hat noch keine Tiefe zum Klauen.`;
+            break;
+          }
+          player.jokers.splice(idx, 1);
+          player.jokersUsedCount = (player.jokersUsedCount ?? 0) + 1;
+          const appliedImmediately = jokerType === 'time_pressure' && room.activeTeam === oppId && Boolean(room.turnEndsAt);
+          const stolenPts = jokerType === 'point_steal' ? Math.min(POINT_STEAL_POINTS, oppTeam.score) : 0;
+          const stolenMeters = stolenPts * 10;
+          const targetName =
+            jokerType === 'double_turn' || jokerType === 'hot_potato' || jokerType === 'time_pressure' || jokerType === 'point_steal'
+              ? oppTeam.name
+              : undefined;
+          room.lastTurnEvent = {
+            id: room.eventCounter++,
+            type: 'joker_used',
+            playerId: player.id,
+            playerName: player.name,
+            jokerType,
+            targetPlayerName: targetName,
+            stolenMeters: stolenMeters > 0 ? stolenMeters : undefined,
+            message: describeJokerUsage(player.name, jokerType, targetName, { stolenMeters, appliedImmediately }),
+          };
+          if (jokerType === 'skip_pass' || jokerType === 'hot_potato') {
+            ownTeam.extraTurnsOwed = 0;
+            room.typingPreview = undefined;
+            advanceAfterTeamTurnSync(room, ownTeam.id, now);
+          } else if (jokerType === 'extra_life') {
+            ownTeam.lives = Math.min(MAX_PLAYER_LIVES, ownTeam.lives + 1);
+            ownTeam.maxLives = Math.max(ownTeam.maxLives, ownTeam.lives);
+          } else if (jokerType === 'double_points') {
+            ownTeam.doublePointsActive = true;
+          } else if (jokerType === 'double_turn') {
+            oppTeam.extraTurnsOwed = 1;
+          } else if (jokerType === 'extra_time' && room.turnEndsAt) {
+            const nextRem = Math.min(MAX_TURN_REMAINING_MS, Math.max(0, room.turnEndsAt - now) + EXTRA_TIME_JOKER_MS);
+            room.turnEndsAt = now + nextRem;
+            room.turnDurationMs = Math.max(room.turnDurationMs ?? room.settings.turnDurationSec * 1000, nextRem);
+          } else if (jokerType === 'time_pressure') {
+            if (appliedImmediately && room.turnEndsAt) {
+              room.turnEndsAt = now + Math.max(MIN_TURN_AFTER_PENALTY_MS, Math.max(0, room.turnEndsAt - now) - TIME_PRESSURE_PENALTY_MS);
+            } else {
+              oppTeam.timePenaltyMs = TIME_PRESSURE_PENALTY_MS;
+            }
+          } else if (jokerType === 'swap_prompt') {
+            const pool = getPromptPool(room);
+            if (!Array.isArray(room.promptIds) || room.promptIds.length === 0) room.promptIds = pool.map((p) => p.id);
+            if (room.promptIds.length > 1) {
+              const curIdx = (Math.max(1, room.currentRound) - 1) % room.promptIds.length;
+              const [oldId] = room.promptIds.splice(curIdx, 1);
+              if (oldId) room.promptIds.push(oldId);
+            }
+            room.turnsOnCurrentPrompt = 0;
+            room.roundStage = 'NORMAL';
+            room.usedWordsInRound = [];
+            room.typingPreview = undefined;
+            for (const p of Object.values(room.players)) p.myAcceptedInPrompt = [];
+            startTeamTurnOnRoom(room, now, ownTeam.id);
+          } else if (jokerType === 'point_steal') {
+            oppTeam.score = Math.max(0, oppTeam.score - stolenPts);
+            oppTeam.depthMeters = oppTeam.score * 10;
+            ownTeam.score += stolenPts;
+            ownTeam.depthMeters = ownTeam.score * 10;
+            const targetDepth = room.settings.targetDepthMeters;
+            if (targetDepth > 0 && ownTeam.depthMeters >= targetDepth) {
+              room.winningTeam = ownTeam.id;
+              room.winnerId = player.id;
+              finishMatchSync(room, 'depth_reached');
+            }
+          }
+          mutated = true;
+          break;
+        }
         const isMyTurn = room.activePlayerId === player.id;
         let resolvedTarget: SerializablePlayer | undefined;
 
@@ -1801,6 +2399,12 @@ export function buildClientRoomState(
     name: p.name,
     color: p.color,
     avatar: p.avatar,
+    accountId: p.accountId,
+    customAvatarUrl: safeCustomAvatarUrl(p.customAvatarUrl),
+    equippedPet: p.equippedPet,
+    avatarAnimation: p.avatarAnimation,
+    avatarFrame: p.avatarFrame,
+    team: p.team,
     isHost: p.isHost,
     connected: p.connected,
     isReady: p.isReady,
@@ -1857,6 +2461,13 @@ export function buildClientRoomState(
   );
 
   const me = room.players[myPlayerId];
+  const typingValid =
+    room.phase === 'PLAYING' &&
+    room.typingPreview &&
+    room.typingPreview.turnNumber === room.turnNumber &&
+    (room.settings.teamMode
+      ? Boolean(room.activeTeam && room.players[room.typingPreview.playerId]?.team === room.activeTeam)
+      : room.typingPreview.playerId === room.activePlayerId);
 
   return {
     code: room.code,
@@ -1867,6 +2478,11 @@ export function buildClientRoomState(
     players: publicPlayers,
     myPlayerId,
     activePlayerId: room.activePlayerId,
+    teams: room.teams,
+    activeTeam: room.settings.teamMode ? (room.activeTeam ?? null) : null,
+    teamTimeoutEndsAt: room.teamTimeoutEndsAt,
+    teamTimeoutByTeam: room.teamTimeoutByTeam,
+    winningTeam: room.phase === 'GAME_OVER' ? room.winningTeam : undefined,
     turnNumber: room.turnNumber,
     turnsOnCurrentPrompt: room.turnsOnCurrentPrompt,
     currentRound: room.currentRound,
@@ -1878,13 +2494,7 @@ export function buildClientRoomState(
     currentPrompt,
     usedWordsInRound: room.usedWordsInRound.slice(-40),
     lastTurnEvent: room.lastTurnEvent,
-    typingPreview:
-      room.phase === 'PLAYING' &&
-      room.typingPreview &&
-      room.typingPreview.turnNumber === room.turnNumber &&
-      room.typingPreview.playerId === room.activePlayerId
-        ? room.typingPreview
-        : undefined,
+    typingPreview: typingValid ? room.typingPreview : undefined,
     myAcceptedAnswers: me?.myAcceptedInPrompt ?? [],
     myJokers: Array.isArray(me?.jokers) ? me.jokers : [],
     gameWinner:

@@ -9,6 +9,7 @@ import { RATE_LIMIT_ERROR_MESSAGE, checkRateLimit, getClientIp } from '../server
 import { isEphemeralServerlessStorage } from '../server/storage.ts';
 import {
   applyCors,
+  getBearerToken,
   getQueryParam,
   handleApiError,
   readJsonBody,
@@ -67,11 +68,19 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       const curVer = result.room.version ?? 1;
       if (sinceVersion > 0 && curVer === sinceVersion) {
         const now = Date.now();
-        const curTypingAt =
+        const previewMatchesTurn =
           result.room.phase === 'PLAYING' &&
           result.room.typingPreview &&
           result.room.typingPreview.turnNumber === result.room.turnNumber &&
-          result.room.typingPreview.playerId === result.room.activePlayerId
+          (result.room.settings.teamMode
+            ? Boolean(
+                result.room.activeTeam &&
+                  result.room.players[result.room.typingPreview.playerId]?.team ===
+                    result.room.activeTeam
+              )
+            : result.room.typingPreview.playerId === result.room.activePlayerId);
+        const curTypingAt =
+          previewMatchesTurn && result.room.typingPreview
             ? result.room.typingPreview.updatedAt
             : 0;
         if (curTypingAt <= typingAt) {
@@ -98,12 +107,14 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         }
       }
 
+      const authToken = getBearerToken(req) ?? (typeof body.authToken === 'string' ? body.authToken : undefined);
+
       if (type === 'create_room') {
         const { room, playerId } = await createStoredRoom(
           String(body.playerName || 'Spieler 1'),
           playerToken,
           body.settings as Record<string, unknown> | undefined,
-          { color: body.color, avatar: body.avatar }
+          { color: body.color, avatar: body.avatar, authToken }
         );
         sendJson(res, 200, { state: buildClientRoomState(room, playerId) });
         return;
@@ -115,7 +126,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           requestedCode,
           String(body.playerName || 'Spieler'),
           playerToken,
-          { color: body.color, avatar: body.avatar }
+          { color: body.color, avatar: body.avatar, authToken }
         );
         if (result.error || !result.room) {
           if (result.notFound) {
@@ -137,7 +148,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       const outcome = await handleStoredRoomAction({
         roomCode,
         playerId: playerToken,
-        action: body,
+        action: authToken ? { ...body, authToken } : body,
       });
 
       if (outcome.left) {

@@ -89,6 +89,24 @@ export const PLAYABLE_CATEGORIES: CategoryId[] = [
 export const MIN_PLAYER_LIVES = 1;
 export const MAX_PLAYER_LIVES = 10;
 
+export type TeamId = 'A' | 'B';
+export const TEAM_TIMEOUT_MS = 30_000;
+export const MIN_TEAM_PLAYERS = 3;
+
+export interface TeamState {
+  id: TeamId;
+  name: string;
+  color: string;
+  lives: number;
+  maxLives: number;
+  score: number;
+  depthMeters: number;
+  timeoutsRemaining: number;
+  extraTurnsOwed: number;
+  timePenaltyMs: number;
+  doublePointsActive: boolean;
+}
+
 export interface RoomSettings {
   isPublic: boolean;
   maxPlayers: number;
@@ -108,6 +126,7 @@ export interface RoomSettings {
   requiredAnswersPerRound: number;
   failureRule: FailureRule;
   enableJokers: boolean;
+  teamMode: boolean;
   targetDepthMeters: number;
   customWords: string[];
   customPrompts: string[];
@@ -132,6 +151,7 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   requiredAnswersPerRound: 1,
   failureRule: 'weiterspielen',
   enableJokers: true,
+  teamMode: false,
   targetDepthMeters: 20000,
   customWords: [],
   customPrompts: [],
@@ -285,6 +305,7 @@ export interface PlayerJoker {
 
 export interface TypingPreviewState {
   playerId: string;
+  playerName?: string;
   text: string;
   turnNumber: number;
   updatedAt: number;
@@ -346,7 +367,7 @@ export const PLAYER_COLORS = [
   '#F97316', // Bright Orange
 ] as const;
 
-export const AVATAR_IDS = [
+export const BASE_AVATAR_IDS = [
   'fish',
   'real_fish',
   'seal',
@@ -363,13 +384,179 @@ export const AVATAR_IDS = [
   'bug',
 ] as const;
 
+export const UNLOCKABLE_AVATAR_IDS = [
+  'orca_crown',
+  'narwhal_star',
+  'crown',
+  'gem',
+] as const;
+
+export const AVATAR_IDS = [...BASE_AVATAR_IDS, ...UNLOCKABLE_AVATAR_IDS] as const;
+
 export type AvatarId = (typeof AVATAR_IDS)[number];
+
+export type PetId =
+  | 'pet_baby_seal'
+  | 'pet_sea_otter'
+  | 'pet_dumbo_octopus'
+  | 'pet_golden_axolotl';
+
+export type AvatarAnimationId =
+  | 'glow_pulse'
+  | 'gold_shimmer'
+  | 'aurora_ring'
+  | 'bubble_bob';
+
+export type AvatarFrameId = 'frame_gold' | 'frame_prism';
+
+export type RewardKind = 'icon' | 'pet' | 'animation' | 'frame';
+export type RewardRarity = 'selten' | 'episch' | 'legendaer';
+
+export interface RewardDefinition {
+  id: string;
+  kind: RewardKind;
+  value: string;
+  label: string;
+  description: string;
+  rarity: RewardRarity;
+}
+
+export type AchievementId =
+  | 'first_match'
+  | 'first_win'
+  | 'five_wins'
+  | 'words_25'
+  | 'words_100'
+  | 'krillion_hit'
+  | 'streak_5'
+  | 'depth_10k'
+  | 'clutch_save'
+  | 'team_win'
+  | 'first_friend'
+  | 'joker_5';
+
+export interface AchievementDefinition {
+  id: AchievementId;
+  title: string;
+  description: string;
+  target: number;
+  statKey:
+    | 'gamesPlayed'
+    | 'gamesWon'
+    | 'correctWords'
+    | 'krillionHits'
+    | 'bestStreak'
+    | 'bestDepthMeters'
+    | 'clutchSaves'
+    | 'teamWins'
+    | 'friendsCount'
+    | 'jokersUsed';
+}
+
+export interface ScratchTicket {
+  id: string;
+  reason: string;
+  createdAt: number;
+  scratched: boolean;
+  rewardId?: string;
+  bonusStar?: boolean;
+  scratchedAt?: number;
+}
+
+export interface AccountStats {
+  gamesPlayed: number;
+  gamesWon: number;
+  correctWords: number;
+  krillionHits: number;
+  bestStreak: number;
+  bestDepthMeters: number;
+  jokersUsed: number;
+  teamWins: number;
+  clutchSaves: number;
+  friendsCount: number;
+}
+
+export interface AccountPublic {
+  id: string;
+  username: string;
+  displayName: string;
+  color: string;
+  avatar: AvatarId;
+  customAvatarUrl?: string;
+  hasCustomAvatar: boolean;
+  useCustomAvatar: boolean;
+  equippedPet?: PetId;
+  avatarAnimation?: AvatarAnimationId;
+  avatarFrame?: AvatarFrameId;
+  unlockedRewards: string[];
+  achievements: AchievementId[];
+  scratchTickets: ScratchTicket[];
+  bonusStars: number;
+  stats: AccountStats;
+  createdAt: number;
+}
+
+export interface H2HRecord {
+  wins: number;
+  losses: number;
+  matches: number;
+  updatedAt: number;
+}
+
+export interface UserMiniProfile {
+  id: string;
+  username: string;
+  displayName: string;
+  color: string;
+  avatar: AvatarId;
+  customAvatarUrl?: string;
+  equippedPet?: PetId;
+  avatarAnimation?: AvatarAnimationId;
+  avatarFrame?: AvatarFrameId;
+}
+
+export interface FriendSummary extends UserMiniProfile {
+  since: number;
+  h2h: H2HRecord;
+}
+
+export interface FriendRequestRecord {
+  id: string;
+  from: UserMiniProfile;
+  to: UserMiniProfile;
+  createdAt: number;
+}
+
+export type RoomInviteKind = 'lobby' | 'duel_1v1';
+
+export interface RoomInviteRecord {
+  id: string;
+  roomCode: string;
+  kind: RoomInviteKind;
+  from: UserMiniProfile;
+  toUserId: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface SocialSnapshot {
+  friends: FriendSummary[];
+  incomingRequests: FriendRequestRecord[];
+  outgoingRequests: FriendRequestRecord[];
+  incomingInvites: RoomInviteRecord[];
+}
 
 export interface PlayerInfo {
   id: string;
   name: string;
   color: string;
   avatar?: AvatarId;
+  accountId?: string;
+  customAvatarUrl?: string;
+  equippedPet?: PetId;
+  avatarAnimation?: AvatarAnimationId;
+  avatarFrame?: AvatarFrameId;
+  team?: TeamId;
   isHost: boolean;
   connected: boolean;
   isReady: boolean;
@@ -455,7 +642,14 @@ export interface TurnWordEntry {
 
 export interface TurnEventNotice {
   id: number;
-  type: 'accepted' | 'life_lost' | 'eliminated' | 'new_prompt' | 'joker_used' | 'joker_earned';
+  type:
+    | 'accepted'
+    | 'life_lost'
+    | 'eliminated'
+    | 'new_prompt'
+    | 'joker_used'
+    | 'joker_earned'
+    | 'team_timeout';
   playerId: string;
   playerName: string;
   word?: string;
@@ -512,6 +706,11 @@ export interface RoomStatePayload {
   myAcceptedAnswers: MyRoundSubmission[];
   myJokers: PlayerJoker[];
   lastRoundSummary?: RoundSummaryPayload;
+  teams?: Record<TeamId, TeamState>;
+  activeTeam?: TeamId | null;
+  teamTimeoutEndsAt?: number;
+  teamTimeoutByTeam?: TeamId;
+  winningTeam?: TeamId;
   gameWinner?: PlayerInfo;
   winReason?: MatchWinReason;
   serverTime: number;
@@ -572,6 +771,7 @@ export type ClientToServerMessage =
       settings?: Partial<RoomSettings>;
       color?: string;
       avatar?: string;
+      authToken?: string;
     }
   | {
       type: 'join_room';
@@ -580,11 +780,14 @@ export type ClientToServerMessage =
       playerToken: string;
       color?: string;
       avatar?: string;
+      authToken?: string;
     }
   | { type: 'leave_room' }
   | { type: 'update_name'; name: string }
-  | { type: 'update_profile'; name?: string; color?: string; avatar?: string }
+  | { type: 'update_profile'; name?: string; color?: string; avatar?: string; authToken?: string }
   | { type: 'toggle_ready' }
+  | { type: 'set_team'; team: TeamId; targetPlayerId?: string }
+  | { type: 'team_timeout' }
   | { type: 'update_settings'; settings: Partial<RoomSettings> }
   | { type: 'start_game' }
   | { type: 'pause_game' }

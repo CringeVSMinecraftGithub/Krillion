@@ -324,32 +324,74 @@ export const SpellcheckLabView: React.FC = () => {
   );
 };
 
-export const RulesView: React.FC = () => (
-  <div className="max-w-2xl mx-auto w-full flex flex-col gap-5">
-    <div className="flex items-center gap-2">
-      <BookOpen className="w-5 h-5 text-[#00F5D4]" />
-      <h1 className="text-2xl font-bold text-slate-50">Spielregeln</h1>
-    </div>
+export const RulesView: React.FC = () => {
+  const [section, setSection] = useState<'rules' | 'spellcheck'>('rules');
 
-    <div className="bg-[#0B1022] border border-slate-800 rounded-2xl p-6 flex flex-col gap-4 text-sm text-slate-300">
-      <div>
-        <h2 className="font-bold text-slate-100">1. Gleiche Frage, reihum</h2>
-        <p className="text-xs text-slate-400 mt-1">
-          Alle spielen auf derselben Frage abwechselnd weiter. Solange du rechtzeitig ein gültiges Wort absendest, geht der Zug direkt weiter.
-        </p>
+  return (
+    <div className="max-w-2xl mx-auto w-full flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <BookOpen className="w-5 h-5 text-[#00F5D4]" />
+          <h1 className="text-2xl font-bold text-slate-50">
+            {section === 'rules' ? 'Spielregeln' : 'Wörtertest'}
+          </h1>
+        </div>
+        <div className="inline-flex gap-1 p-1 bg-[#0B1022] border border-slate-800 rounded-xl text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => setSection('rules')}
+            className={`px-3 py-1.5 rounded-lg transition-colors ${
+              section === 'rules'
+                ? 'bg-[#00F5D4]/20 text-[#00F5D4]'
+                : 'text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            Regeln
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('spellcheck')}
+            className={`px-3 py-1.5 rounded-lg transition-colors ${
+              section === 'spellcheck'
+                ? 'bg-[#00F5D4]/20 text-[#00F5D4]'
+                : 'text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            Wörtertest
+          </button>
+        </div>
       </div>
-      <div>
-        <h2 className="font-bold text-slate-100">2. Letzte Chance (Nachziehen)</h2>
-        <p className="text-xs text-slate-400 mt-1">
-          Schafft es ein Spieler nicht rechtzeitig, verliert er 1 ❤️. Danach müssen alle anderen noch ein Wort zu dieser Frage nachlegen – wer es nicht schafft, verliert ebenfalls 1 ❤️. Erst danach kommt eine neue Frage.
-        </p>
-      </div>
-      <div>
-        <h2 className="font-bold text-slate-100">3. Schlaue Rechtschreibhilfe</h2>
-        <p className="text-xs text-slate-400 mt-1">
-          Offensichtliche Tippfehler (z. B. Groß-/Kleinschreibung, ss/ß oder ein verwechselter Buchstabe) werden automatisch korrigiert. Fantasiewörter bleiben gesperrt.
-        </p>
-      </div>
+
+      {section === 'spellcheck' ? (
+        <SpellcheckLabView />
+      ) : (
+        <div className="bg-[#0B1022] border border-slate-800 rounded-2xl p-6 flex flex-col gap-4 text-sm text-slate-300">
+          <div>
+            <h2 className="font-bold text-slate-100">1. Gleiche Frage, reihum</h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Alle spielen auf derselben Frage abwechselnd weiter. Solange du rechtzeitig ein gültiges Wort absendest, geht der Zug direkt weiter.
+            </p>
+          </div>
+          <div>
+            <h2 className="font-bold text-slate-100">2. Letzte Chance (Nachziehen)</h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Schafft es ein Spieler nicht rechtzeitig, verliert er 1 Leben. Danach müssen alle anderen noch ein Wort zu dieser Frage nachlegen – wer es nicht schafft, verliert ebenfalls 1 Leben. Erst danach kommt eine neue Frage.
+            </p>
+          </div>
+          <div>
+            <h2 className="font-bold text-slate-100">3. Schlaue Rechtschreibhilfe</h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Offensichtliche Tippfehler (z. B. Groß-/Kleinschreibung, ss/ß oder ein verwechselter Buchstabe) werden automatisch korrigiert. Fantasiewörter bleiben gesperrt.
+            </p>
+          </div>
+          <div>
+            <h2 className="font-bold text-slate-100">4. Teamrunde (ab 3 Spielern)</h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Team Cyan und Team Koralle teilen sich jeweils ihre Leben und ihre Tiefe. Alle im aktiven Team dürfen gleichzeitig antworten – der erste gültige Treffer gibt an das andere Team weiter. Jedes Team hat einmal pro Partie eine 30-Sekunden-Auszeit zum kurzen Absprechen.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
-  </div>
-);
+  );
+};

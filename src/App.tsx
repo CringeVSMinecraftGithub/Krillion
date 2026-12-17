@@ -1,10 +1,13 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
   Compass,
+  Gift,
   Heart,
   Lock,
+  LogIn,
+  Mail,
   Plus,
   Users,
   Volume2,
@@ -14,8 +17,11 @@ import {
 import backdropImg from './assets/images/abyss_ocean_backdrop_1797245063867.jpg';
 import emblemImg from './assets/images/krill_diver_emblem_1797245067554.jpg';
 import { OceanAtmosphere } from './components/OceanAtmosphere.tsx';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton.tsx';
+import { PlayerAvatar } from './components/PlayerAvatar.tsx';
+import { useAuthAndSocial } from './hooks/useAuthAndSocial.ts';
 import { useGameSocket } from './hooks/useGameSocket.ts';
+import type { FriendSummary } from './shared/types.ts';
 import { soundFX } from './utils/sound.ts';
 
 const GameArena = lazy(() =>
@@ -27,14 +33,25 @@ const PublicRoomsView = lazy(() =>
 const LeaderboardView = lazy(() =>
   import('./components/PublicRoomsAndStats.tsx').then((m) => ({ default: m.LeaderboardView }))
 );
-const SpellcheckLabView = lazy(() =>
-  import('./components/PublicRoomsAndStats.tsx').then((m) => ({ default: m.SpellcheckLabView }))
-);
 const RulesView = lazy(() =>
   import('./components/PublicRoomsAndStats.tsx').then((m) => ({ default: m.RulesView }))
 );
+const AuthAndProfileView = lazy(() =>
+  import('./components/AuthAndProfileView.tsx').then((m) => ({ default: m.AuthAndProfileView }))
+);
+const FriendsView = lazy(() =>
+  import('./components/FriendsView.tsx').then((m) => ({ default: m.FriendsView }))
+);
 
-type ActiveTab = 'play' | 'public' | 'leaderboard' | 'spellcheck' | 'rules';
+type ActiveTab = 'play' | 'public' | 'leaderboard' | 'friends' | 'rules' | 'profile';
+
+const NAV_ITEMS: Array<{ id: Exclude<ActiveTab, 'profile'>; label: string }> = [
+  { id: 'play', label: 'Spielen' },
+  { id: 'public', label: 'Räume' },
+  { id: 'leaderboard', label: 'Rekorde' },
+  { id: 'friends', label: 'Freunde' },
+  { id: 'rules', label: 'Regeln' },
+];
 
 const MUTED_STORAGE_KEY = 'krilltiefe_muted';
 
@@ -48,6 +65,33 @@ function getInitialMuted(): boolean {
 }
 
 export default function App() {
+  const {
+    authToken,
+    account,
+    social,
+    authLoading,
+    authError,
+    pendingCount,
+    clearError,
+    register,
+    login,
+    logout,
+    deleteAccount,
+    refreshMe,
+    refreshSocial,
+    updateProfile,
+    uploadAvatarFile,
+    removeAvatar,
+    searchUsers,
+    sendFriendRequest,
+    respondFriendRequest,
+    cancelFriendRequest,
+    removeFriend,
+    sendInvite,
+    respondInvite,
+    scratchTicket,
+  } = useAuthAndSocial();
+
   const {
     playerToken,
     playerName,
@@ -68,7 +112,7 @@ export default function App() {
     leaveRoom,
     sendMessage,
     pushToast,
-  } = useGameSocket();
+  } = useGameSocket({ authToken });
 
   const [tab, setTab] = useState<ActiveTab>('play');
   const [nameInput, setNameInput] = useState(playerName || '');
@@ -82,11 +126,107 @@ export default function App() {
   const [emblemBroken, setEmblemBroken] = useState(false);
   const [backdropBroken, setBackdropBroken] = useState(false);
   const [inviteHandled, setInviteHandled] = useState(false);
+
   const invitePrefilledRef = useRef(false);
+  const lastAccountIdRef = useRef<string | null>(null);
+  const lastRoomSyncSigRef = useRef<string>('');
+  const pendingDuelFriendRef = useRef<{ friend: FriendSummary; at: number } | null>(null);
+  const prevUnscratchedRef = useRef<number>(0);
+  const prevTabRef = useRef<ActiveTab>(tab);
+  const matchRefreshTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
     soundFX.muted = muted;
   }, [muted]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of matchRefreshTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      matchRefreshTimersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    const prev = prevTabRef.current;
+    prevTabRef.current = tab;
+    if (prev === tab || !authToken || roomState) return;
+    if (tab === 'friends') {
+      void refreshSocial();
+    } else if (tab === 'profile') {
+      void refreshMe();
+    }
+  }, [authToken, refreshMe, refreshSocial, roomState, tab]);
+
+  // Sync account name/color/avatar when logging in or updating profile
+  useEffect(() => {
+    if (!account) {
+      lastAccountIdRef.current = null;
+      prevUnscratchedRef.current = 0;
+      return;
+    }
+    const unscratched = account.scratchTickets.filter((t) => !t.scratched).length;
+    if (lastAccountIdRef.current === account.id && unscratched > prevUnscratchedRef.current) {
+      pushToast('Neues Rubbellos im Profil freigeschaltet!', 'success');
+    }
+    prevUnscratchedRef.current = unscratched;
+
+    if (lastAccountIdRef.current !== account.id) {
+      lastAccountIdRef.current = account.id;
+      setNameInput(account.displayName);
+      setPlayerName(account.displayName);
+      setPlayerProfile({ color: account.color, avatar: account.avatar });
+    } else {
+      setPlayerName(account.displayName);
+      setNameInput(account.displayName);
+      setPlayerProfile({ color: account.color, avatar: account.avatar });
+    }
+  }, [account, pushToast, setPlayerName, setPlayerProfile]);
+
+  // Propagate verified account cosmetics into active room whenever account changes
+  useEffect(() => {
+    if (!roomState || !account || !authToken) {
+      lastRoomSyncSigRef.current = '';
+      return;
+    }
+    const sig = [
+      roomState.code,
+      account.id,
+      account.displayName,
+      account.color,
+      account.avatar,
+      account.useCustomAvatar ? account.customAvatarUrl ?? '' : '',
+      account.equippedPet ?? '',
+      account.avatarAnimation ?? '',
+      account.avatarFrame ?? '',
+    ].join('|');
+    if (sig === lastRoomSyncSigRef.current) return;
+    lastRoomSyncSigRef.current = sig;
+    sendMessage({
+      type: 'update_profile',
+      name: account.displayName,
+      color: account.color,
+      avatar: account.avatar,
+      authToken,
+    });
+  }, [account, authToken, roomState, sendMessage]);
+
+  // Dispatch pending 1v1 duel invite once private room is created
+  useEffect(() => {
+    const pending = pendingDuelFriendRef.current;
+    if (!pending || !roomState?.code) return;
+    pendingDuelFriendRef.current = null;
+    if (Date.now() - pending.at > 15_000) return;
+    const target = pending.friend;
+    void sendInvite(target.id, roomState.code, 'duel_1v1').then((res) => {
+      if (res.ok) {
+        pushToast(`1v1-Einladung an ${target.displayName} gesendet!`, 'success');
+      } else {
+        pushToast(res.error || '1v1-Einladung fehlgeschlagen.', 'error');
+      }
+    });
+  }, [pushToast, roomState?.code, sendInvite]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -116,37 +256,122 @@ export default function App() {
 
   const handleCreateRoom = (e?: React.FormEvent) => {
     e?.preventDefault();
-    const cleanName = nameInput.trim() || 'Spieler 1';
+    pendingDuelFriendRef.current = null;
+    const cleanName = nameInput.trim() || account?.displayName || 'Spieler 1';
     setPlayerName(cleanName);
     createRoom(cleanName, { isPublic: !createPrivate });
   };
 
   const handleJoinRoom = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = nameInput.trim() || 'Spieler';
+    pendingDuelFriendRef.current = null;
+    const cleanName = nameInput.trim() || account?.displayName || 'Spieler';
     setPlayerName(cleanName);
     setInviteHandled(true);
     joinRoom(joinCodeInput, cleanName);
   };
 
   const handleJoinFromPublic = (code: string, preferredName: string) => {
-    const cleanName = nameInput.trim() || preferredName || 'Spieler';
+    pendingDuelFriendRef.current = null;
+    const cleanName = nameInput.trim() || account?.displayName || preferredName || 'Spieler';
     setPlayerName(cleanName);
     joinRoom(code, cleanName);
     setTab('play');
   };
 
+  const handleChallengeFriend = useCallback(
+    (friend: FriendSummary) => {
+      if (!connected) {
+        pushToast('Keine Verbindung zum Server.', 'error');
+        return;
+      }
+      const cleanName = account?.displayName || nameInput.trim() || 'Spieler 1';
+      pendingDuelFriendRef.current = { friend, at: Date.now() };
+      setTab('play');
+      createRoom(cleanName, { isPublic: false, maxPlayers: 2, teamMode: false });
+    },
+    [account?.displayName, connected, createRoom, nameInput, pushToast]
+  );
+
+  const handleInviteFriendToRoom = useCallback(
+    async (friendId: string) => {
+      if (!roomState?.code) return;
+      const res = await sendInvite(friendId, roomState.code, 'lobby');
+      if (res.ok) {
+        pushToast('Lobby-Einladung gesendet!', 'success');
+      } else {
+        pushToast(res.error || 'Einladung fehlgeschlagen.', 'error');
+      }
+    },
+    [pushToast, roomState?.code, sendInvite]
+  );
+
+  const handleRespondInvite = useCallback(
+    async (inviteId: string, accept: boolean) => {
+      const res = await respondInvite(inviteId, accept);
+      if (!res.ok) {
+        pushToast(res.error || 'Einladung konnte nicht verarbeitet werden.', 'error');
+        return;
+      }
+      if (accept && res.data?.roomCode) {
+        const cleanName = account?.displayName || nameInput.trim() || 'Spieler';
+        setTab('play');
+        joinRoom(res.data.roomCode, cleanName);
+      }
+    },
+    [account?.displayName, joinRoom, nameInput, pushToast, respondInvite]
+  );
+
+  const handleMatchFinished = useCallback(() => {
+    if (!authToken) return;
+    for (const id of matchRefreshTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    const refresh = () => {
+      void refreshMe();
+      void refreshSocial();
+    };
+    matchRefreshTimersRef.current = [
+      window.setTimeout(refresh, 700),
+      window.setTimeout(refresh, 2400),
+    ];
+  }, [authToken, refreshMe, refreshSocial]);
+
+  const handleLogout = useCallback(async () => {
+    await logout();
+    pushToast('Abgemeldet.', 'info');
+  }, [logout, pushToast]);
+
+  const handleDeleteAccount = useCallback(
+    async (password: string) => {
+      const res = await deleteAccount(password);
+      if (res.ok) {
+        pushToast('Konto wurde gelöscht.', 'info');
+      }
+      return res;
+    },
+    [deleteAccount, pushToast]
+  );
+
   const leadDepth = roomState
-    ? roomState.players.reduce((max, p) => Math.max(max, p.depthMeters), 0)
+    ? roomState.settings.teamMode && roomState.teams
+      ? Math.max(roomState.teams.A.depthMeters, roomState.teams.B.depthMeters)
+      : roomState.players.reduce((max, p) => Math.max(max, p.depthMeters), 0)
     : 0;
   const targetDepth = roomState?.settings.targetDepthMeters ?? 20000;
+  const unscratchedCount = account
+    ? account.scratchTickets.filter((t) => !t.scratched).length
+    : 0;
+  const topInvite =
+    account && !roomState && tab !== 'friends' ? social?.incomingInvites[0] : undefined;
 
   return (
     <div className="relative min-h-screen flex flex-col bg-transparent text-slate-100">
       <OceanAtmosphere depthMeters={leadDepth} targetDepthMeters={targetDepth} />
+
       {/* Clean 3-Zone Top Bar */}
       <header className="border-b border-slate-800/80 bg-[#050814]/90 sticky top-0 z-40 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
           <button
             type="button"
             onClick={() => setTab('play')}
@@ -157,24 +382,21 @@ export default function App() {
 
           {!roomState && (
             <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">
-              {(
-                [
-                  { id: 'play', label: 'Spielen' },
-                  { id: 'public', label: 'Räume' },
-                  { id: 'leaderboard', label: 'Rekorde' },
-                  { id: 'spellcheck', label: 'Wörtertest' },
-                  { id: 'rules', label: 'Regeln' },
-                ] as { id: ActiveTab; label: string }[]
-              ).map((item) => (
+              {NAV_ITEMS.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-100 ${
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-slate-100 ${
                     tab === item.id ? 'text-[#00F5D4] underline underline-offset-8' : ''
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.id === 'friends' && pendingCount > 0 && (
+                    <span className="font-mono tabular-nums text-[11px] font-extrabold text-[#FF2A85]">
+                      {pendingCount}
+                    </span>
+                  )}
                 </button>
               ))}
             </nav>
@@ -194,16 +416,43 @@ export default function App() {
                 )}
                 <span>{muted ? 'Stumm' : 'Ton'}</span>
               </button>
+            ) : account ? (
+              <button
+                type="button"
+                onClick={() => setTab('profile')}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                  tab === 'profile'
+                    ? 'bg-[#00F5D4]/15 border-[#00F5D4]/60 text-[#00F5D4]'
+                    : 'bg-[#0B1022] border-slate-700 hover:border-slate-500 text-slate-100'
+                }`}
+              >
+                <PlayerAvatar
+                  name={account.displayName}
+                  color={account.color}
+                  avatar={account.avatar}
+                  customAvatarUrl={account.useCustomAvatar ? account.customAvatarUrl : undefined}
+                  avatarFrame={account.avatarFrame}
+                  size="sm"
+                />
+                <span className="max-w-[110px] truncate">{account.displayName}</span>
+                {unscratchedCount > 0 && (
+                  <span
+                    title={`${unscratchedCount} offene Rubbellose`}
+                    className="inline-flex items-center gap-0.5 text-amber-300 font-mono tabular-nums"
+                  >
+                    <Gift className="w-3.5 h-3.5" />
+                    {unscratchedCount}
+                  </span>
+                )}
+              </button>
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  setTab('play');
-                  handleCreateRoom();
-                }}
-                className="px-4 py-2 rounded-xl bg-[#00F5D4] hover:bg-cyan-300 text-slate-950 font-extrabold text-xs transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setTab('profile')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00F5D4] hover:bg-cyan-300 text-slate-950 font-extrabold text-xs transition-colors whitespace-nowrap shrink-0"
               >
-                Neuer Raum
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Anmelden</span>
               </button>
             )}
           </div>
@@ -211,29 +460,59 @@ export default function App() {
 
         {!roomState && (
           <div className="md:hidden flex items-center gap-4 px-4 pb-2.5 overflow-x-auto text-xs font-medium text-slate-400 border-t border-slate-800/60 pt-2">
-            {(
-              [
-                { id: 'play', label: 'Spielen' },
-                { id: 'public', label: 'Räume' },
-                { id: 'leaderboard', label: 'Rekorde' },
-                { id: 'spellcheck', label: 'Wörtertest' },
-                { id: 'rules', label: 'Regeln' },
-              ] as { id: ActiveTab; label: string }[]
-            ).map((item) => (
+            {NAV_ITEMS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                   tab === item.id ? 'text-[#00F5D4] font-bold' : 'text-slate-400'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.id === 'friends' && pendingCount > 0 && (
+                  <span className="font-mono tabular-nums text-[10px] font-extrabold text-[#FF2A85]">
+                    {pendingCount}
+                  </span>
+                )}
               </button>
             ))}
           </div>
         )}
       </header>
+
+      {topInvite && (
+        <div className="bg-[#0C1D2E]/95 border-b border-[#00F5D4]/30 px-4 py-2.5">
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-cyan-100 min-w-0">
+              <Mail className="w-4 h-4 text-[#00F5D4] shrink-0" />
+              <span className="truncate">
+                <strong>{topInvite.from.displayName}</strong>{' '}
+                {topInvite.kind === 'duel_1v1'
+                  ? 'fordert dich zum 1v1 heraus'
+                  : 'lädt dich in eine Lobby ein'}{' '}
+                (<span className="font-mono text-[#00F5D4]">{topInvite.roomCode}</span>)
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleRespondInvite(topInvite.id, true)}
+                className="px-3 py-1 rounded-lg bg-[#00F5D4] hover:bg-cyan-300 text-slate-950 font-extrabold"
+              >
+                Beitreten
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRespondInvite(topInvite.id, false)}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold"
+              >
+                Ablehnen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {reconnecting && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-xs py-2 px-4 text-center">
@@ -284,6 +563,11 @@ export default function App() {
               onUpdateProfile={setPlayerProfile}
               onLeaveRoom={leaveRoom}
               onNotify={pushToast}
+              account={account}
+              friends={social?.friends ?? []}
+              onInviteFriend={(fid) => void handleInviteFriendToRoom(fid)}
+              onMatchFinished={handleMatchFinished}
+              onSaveAccountProfile={updateProfile}
             />
           </Suspense>
         ) : tab === 'public' ? (
@@ -309,15 +593,52 @@ export default function App() {
           >
             <LeaderboardView playerToken={playerToken} />
           </Suspense>
-        ) : tab === 'spellcheck' ? (
+        ) : tab === 'friends' ? (
           <Suspense
             fallback={
               <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
-                Wörtertest wird geladen...
+                Freunde werden geladen...
               </div>
             }
           >
-            <SpellcheckLabView />
+            <FriendsView
+              account={account}
+              social={social}
+              onGoToProfile={() => setTab('profile')}
+              onSearchUsers={searchUsers}
+              onSendFriendRequest={sendFriendRequest}
+              onRespondFriendRequest={respondFriendRequest}
+              onCancelFriendRequest={cancelFriendRequest}
+              onRemoveFriend={removeFriend}
+              onChallengeFriend={handleChallengeFriend}
+              onInviteFriendToRoom={handleInviteFriendToRoom}
+              onRespondInvite={handleRespondInvite}
+              onNotify={pushToast}
+            />
+          </Suspense>
+        ) : tab === 'profile' ? (
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
+                Profil wird geladen...
+              </div>
+            }
+          >
+            <AuthAndProfileView
+              account={account}
+              authLoading={authLoading}
+              authError={authError}
+              onClearError={clearError}
+              onRegister={register}
+              onLogin={login}
+              onLogout={handleLogout}
+              onDeleteAccount={handleDeleteAccount}
+              onUpdateProfile={updateProfile}
+              onUploadAvatar={uploadAvatarFile}
+              onRemoveAvatar={removeAvatar}
+              onScratchTicket={scratchTicket}
+              onNotify={pushToast}
+            />
           </Suspense>
         ) : tab === 'rules' ? (
           <Suspense
@@ -373,7 +694,7 @@ export default function App() {
                       Denk schnell. Schreib selten.
                     </h1>
                     <p className="text-sm text-slate-300 mt-1">
-                      Abwechselnd gegen die Uhr · 2–12 Spieler
+                      Solo oder im Team gegen die Uhr · 2–12 Spieler
                     </p>
                   </div>
                 </div>
@@ -387,7 +708,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setInviteHandled(true);
-                        joinRoom(joinCodeInput, nameInput.trim() || 'Spieler');
+                        joinRoom(joinCodeInput, nameInput.trim() || account?.displayName || 'Spieler');
                       }}
                       className="px-4 py-2 rounded-xl bg-[#00F5D4] text-slate-950 font-extrabold text-xs"
                     >
@@ -505,15 +826,15 @@ export default function App() {
               <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
                 <Heart className="w-5 h-5 text-[#FF2A85] shrink-0" />
                 <div>
-                  <div className="text-sm font-bold text-slate-100">Leben verteidigen</div>
-                  <div className="text-xs text-slate-400">Kein gültiges Wort = -1 ❤️</div>
+                  <div className="text-sm font-bold text-slate-100">Solo & Teamrunde</div>
+                  <div className="text-xs text-slate-400">Geteilte Leben & 30s Auszeit ab 3 Spielern</div>
                 </div>
               </div>
               <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
                 <Compass className="w-5 h-5 text-amber-300 shrink-0" />
                 <div>
-                  <div className="text-sm font-bold text-slate-100">Seltene Wörter</div>
-                  <div className="text-xs text-slate-400">Mehr Tiefe für echte Komposita</div>
+                  <div className="text-sm font-bold text-slate-100">Profil & Rubbellose</div>
+                  <div className="text-xs text-slate-400">Begleiter, Icons, Freunde & 1v1-Bilanz</div>
                 </div>
               </div>
             </div>

@@ -11,7 +11,10 @@ import {
   type JokerType,
   type PlayerJoker,
   type RarityTier,
+  type TeamId,
+  type TeamState,
 } from '../src/shared/types.ts';
+import { TEAM_META } from '../src/shared/progression.ts';
 
 const generateJokerId = customAlphabet('abcdefghjkmnpqrstuvwxyz23456789', 8);
 
@@ -79,6 +82,7 @@ export function rollRandomJokerType(options: {
   allowDoubleTurn: boolean;
   allowExtraLife: boolean;
   allowReverseOrder?: boolean;
+  allowSafeRound?: boolean;
 }): JokerType {
   const pool = JOKER_WEIGHTS.filter((entry) => {
     if (
@@ -91,6 +95,7 @@ export function rollRandomJokerType(options: {
       return false;
     }
     if (entry.type === 'reverse_order' && !options.allowReverseOrder) return false;
+    if (entry.type === 'safe_round' && options.allowSafeRound === false) return false;
     if (entry.type === 'extra_life' && !options.allowExtraLife) return false;
     return true;
   });
@@ -118,6 +123,7 @@ export function maybeAwardJokerOnAcceptedWord(params: {
   tier: RarityTier;
   lives: number;
   participantCount: number;
+  teamMode?: boolean;
   now?: number;
 }): PlayerJoker | null {
   if (!params.enableJokers) return null;
@@ -130,7 +136,8 @@ export function maybeAwardJokerOnAcceptedWord(params: {
   const type = rollRandomJokerType({
     allowDoubleTurn: params.participantCount >= 2,
     allowExtraLife: params.lives < MAX_PLAYER_LIVES,
-    allowReverseOrder: params.participantCount >= 3,
+    allowReverseOrder: !params.teamMode && params.participantCount >= 3,
+    allowSafeRound: !params.teamMode,
   });
   return createJoker(type, params.now);
 }
@@ -140,6 +147,7 @@ export function maybeAwardJokerOnLifeLost(params: {
   currentJokers: PlayerJoker[];
   livesRemaining: number;
   participantCount: number;
+  teamMode?: boolean;
   now?: number;
 }): PlayerJoker | null {
   if (!params.enableJokers) return null;
@@ -151,9 +159,80 @@ export function maybeAwardJokerOnLifeLost(params: {
   const type = rollRandomJokerType({
     allowDoubleTurn: params.participantCount >= 2,
     allowExtraLife: params.livesRemaining < MAX_PLAYER_LIVES,
-    allowReverseOrder: params.participantCount >= 3,
+    allowReverseOrder: !params.teamMode && params.participantCount >= 3,
+    allowSafeRound: !params.teamMode,
   });
   return createJoker(type, params.now);
+}
+
+export function createInitialTeams(startingLives: number): Record<TeamId, TeamState> {
+  const safeLives = Math.max(MIN_PLAYER_LIVES, Math.min(MAX_PLAYER_LIVES, startingLives));
+  return {
+    A: {
+      id: 'A',
+      name: TEAM_META.A.name,
+      color: TEAM_META.A.color,
+      lives: safeLives,
+      maxLives: safeLives,
+      score: 0,
+      depthMeters: 0,
+      timeoutsRemaining: 1,
+      extraTurnsOwed: 0,
+      timePenaltyMs: 0,
+      doublePointsActive: false,
+    },
+    B: {
+      id: 'B',
+      name: TEAM_META.B.name,
+      color: TEAM_META.B.color,
+      lives: safeLives,
+      maxLives: safeLives,
+      score: 0,
+      depthMeters: 0,
+      timeoutsRemaining: 1,
+      extraTurnsOwed: 0,
+      timePenaltyMs: 0,
+      doublePointsActive: false,
+    },
+  };
+}
+
+export function pickBalancedTeam(
+  players: Iterable<{ team?: TeamId; isSpectator?: boolean }>
+): TeamId {
+  let countA = 0;
+  let countB = 0;
+  for (const p of players) {
+    if (p.isSpectator) continue;
+    if (p.team === 'A') countA += 1;
+    else if (p.team === 'B') countB += 1;
+  }
+  return countA <= countB ? 'A' : 'B';
+}
+
+export function autoBalanceUnassignedTeams(
+  players: Iterable<{ team?: TeamId; isSpectator?: boolean }>
+): void {
+  const list = Array.from(players);
+  let countA = 0;
+  let countB = 0;
+  for (const p of list) {
+    if (p.isSpectator) continue;
+    if (p.team === 'A') countA += 1;
+    else if (p.team === 'B') countB += 1;
+  }
+  for (const p of list) {
+    if (p.isSpectator) continue;
+    if (p.team !== 'A' && p.team !== 'B') {
+      if (countA <= countB) {
+        p.team = 'A';
+        countA += 1;
+      } else {
+        p.team = 'B';
+        countB += 1;
+      }
+    }
+  }
 }
 
 export function describeJokerUsage(

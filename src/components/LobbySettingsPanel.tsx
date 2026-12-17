@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookmarkPlus, Check, Heart, Plus, SlidersHorizontal, Sparkles, Trash2, Trophy, X } from 'lucide-react';
+import { BookmarkPlus, Check, Heart, Plus, SlidersHorizontal, Sparkles, Trash2, Trophy, Users, X } from 'lucide-react';
 import {
   CATEGORY_LABELS,
   PLAYABLE_CATEGORIES,
@@ -15,6 +15,7 @@ import { apiUrl } from '../utils/api.ts';
 
 interface LobbySettingsPanelProps {
   settings: RoomSettings;
+  playerCount?: number;
   onUpdateSettings: (patch: Partial<RoomSettings>) => void;
   onNotify: (msg: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -33,6 +34,7 @@ const TARGET_DEPTH_OPTIONS = [
 
 export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
   settings,
+  playerCount = 0,
   onUpdateSettings,
   onNotify,
 }) => {
@@ -160,7 +162,9 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
         {/* Starting Lives */}
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between text-xs">
-            <label className="font-semibold text-slate-300">Leben pro Spieler</label>
+            <label className="font-semibold text-slate-300">
+              {settings.teamMode ? 'Leben pro Team' : 'Leben pro Spieler'}
+            </label>
             <span className="font-mono tabular-nums text-[#FF2A85] font-bold">
               {settings.startingLives}/10
             </span>
@@ -230,6 +234,54 @@ export const LobbySettingsPanel: React.FC<LobbySettingsPanelProps> = ({
               }`}
             >
               Öffentlich
+            </button>
+          </div>
+        </div>
+
+        {/* Game Mode: Solo vs Teamrunde */}
+        <div className="flex flex-col gap-1.5 md:col-span-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label className="inline-flex items-center gap-1.5 font-semibold text-slate-300">
+              <Users className="w-3.5 h-3.5 text-[#00F5D4]" />
+              <span>Spielmodus</span>
+            </label>
+            {settings.teamMode && playerCount < 3 ? (
+              <span className="text-[11px] font-medium text-amber-300">
+                Mindestens 3 Spieler in der Lobby nötig ({playerCount}/3)
+              </span>
+            ) : settings.teamMode ? (
+              <span className="text-[11px] text-slate-400">
+                Geteilte Leben · 1× 30s Auszeit pro Team
+              </span>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#070B18] rounded-lg border border-slate-800">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ teamMode: false })}
+              className={`py-1.5 rounded-md text-xs font-semibold transition-all ${
+                !settings.teamMode
+                  ? 'bg-[#00F5D4]/20 text-[#00F5D4] border border-[#00F5D4]/40'
+                  : 'text-slate-400 hover:text-slate-100 border border-transparent'
+              }`}
+            >
+              Solo (Jeder gegen jeden)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({
+                  teamMode: true,
+                  ...(settings.maxPlayers < 4 ? { maxPlayers: 6 } : {}),
+                })
+              }
+              className={`py-1.5 rounded-md text-xs font-semibold transition-all ${
+                settings.teamMode
+                  ? 'bg-[#00F5D4]/20 text-[#00F5D4] border border-[#00F5D4]/40'
+                  : 'text-slate-400 hover:text-slate-100 border border-transparent'
+              }`}
+            >
+              Teamrunde (2 Teams)
             </button>
           </div>
         </div>
