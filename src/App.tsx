@@ -19,8 +19,10 @@ import emblemImg from './assets/images/krill_diver_emblem_1797245067554.jpg';
 import { OceanAtmosphere } from './components/OceanAtmosphere.tsx';
 import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton.tsx';
 import { PlayerAvatar } from './components/PlayerAvatar.tsx';
+import type { PassSubTab } from './components/PassAndWheelView.tsx';
 import { useAuthAndSocial } from './hooks/useAuthAndSocial.ts';
 import { useGameSocket } from './hooks/useGameSocket.ts';
+import { BATTLE_PASS_TIERS } from './shared/progression.ts';
 import type { FriendSummary } from './shared/types.ts';
 import { soundFX } from './utils/sound.ts';
 
@@ -42,14 +44,36 @@ const AuthAndProfileView = lazy(() =>
 const FriendsView = lazy(() =>
   import('./components/FriendsView.tsx').then((m) => ({ default: m.FriendsView }))
 );
+const PassAndWheelView = lazy(() =>
+  import('./components/PassAndWheelView.tsx').then((m) => ({ default: m.PassAndWheelView }))
+);
+const PracticeView = lazy(() =>
+  import('./components/PracticeView.tsx').then((m) => ({ default: m.PracticeView }))
+);
 
-type ActiveTab = 'play' | 'public' | 'leaderboard' | 'friends' | 'rules' | 'profile';
+type ActiveTab =
+  | 'play'
+  | 'practice'
+  | 'public'
+  | 'leaderboard'
+  | 'pass'
+  | 'friends'
+  | 'rules'
+  | 'profile';
 
-const NAV_ITEMS: Array<{ id: Exclude<ActiveTab, 'profile'>; label: string }> = [
+type TopNavId = 'play' | 'practice' | 'public' | 'pass' | 'friends';
+
+const NAV_ITEMS: Array<{ id: TopNavId; label: string }> = [
   { id: 'play', label: 'Spielen' },
+  { id: 'practice', label: 'Üben' },
   { id: 'public', label: 'Räume' },
-  { id: 'leaderboard', label: 'Rekorde' },
+  { id: 'pass', label: 'Pass' },
   { id: 'friends', label: 'Freunde' },
+];
+
+const ROOMS_HUB_TABS: Array<{ id: 'public' | 'leaderboard' | 'rules'; label: string }> = [
+  { id: 'public', label: 'Öffentliche Räume' },
+  { id: 'leaderboard', label: 'Rekorde' },
   { id: 'rules', label: 'Regeln' },
 ];
 
@@ -90,6 +114,9 @@ export default function App() {
     sendInvite,
     respondInvite,
     scratchTicket,
+    spinWheel,
+    claimQuest,
+    claimBattlePassTier,
   } = useAuthAndSocial();
 
   const {
@@ -115,6 +142,7 @@ export default function App() {
   } = useGameSocket({ authToken });
 
   const [tab, setTab] = useState<ActiveTab>('play');
+  const [passSubTab, setPassSubTab] = useState<PassSubTab>('pass');
   const [nameInput, setNameInput] = useState(playerName || '');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [createPrivate, setCreatePrivate] = useState(true);
@@ -154,7 +182,7 @@ export default function App() {
     if (prev === tab || !authToken || roomState) return;
     if (tab === 'friends') {
       void refreshSocial();
-    } else if (tab === 'profile') {
+    } else if (tab === 'profile' || tab === 'pass') {
       void refreshMe();
     }
   }, [authToken, refreshMe, refreshSocial, roomState, tab]);
@@ -200,6 +228,8 @@ export default function App() {
       account.equippedPet ?? '',
       account.avatarAnimation ?? '',
       account.avatarFrame ?? '',
+      String(account.showLevelInGame),
+      String(account.level),
     ].join('|');
     if (sig === lastRoomSyncSigRef.current) return;
     lastRoomSyncSigRef.current = sig;
@@ -359,9 +389,23 @@ export default function App() {
       : roomState.players.reduce((max, p) => Math.max(max, p.depthMeters), 0)
     : 0;
   const targetDepth = roomState?.settings.targetDepthMeters ?? 20000;
+  const openPass = useCallback((sub: PassSubTab = 'pass') => {
+    setPassSubTab(sub);
+    setTab('pass');
+  }, []);
+
   const unscratchedCount = account
     ? account.scratchTickets.filter((t) => !t.scratched).length
     : 0;
+  const passBadgeCount = account
+    ? account.quests.filter((q) => !q.claimed && q.progress >= q.target).length +
+      BATTLE_PASS_TIERS.filter(
+        (t) => account.level >= t.tier && !account.claimedBattlePassTiers.includes(t.tier)
+      ).length +
+      (account.canSpinWheelToday ? 1 : 0)
+    : 0;
+  const isRoomsHub = tab === 'public' || tab === 'leaderboard' || tab === 'rules';
+  const isNavActive = (id: TopNavId) => (id === 'public' ? isRoomsHub : tab === id);
   const topInvite =
     account && !roomState && tab !== 'friends' ? social?.incomingInvites[0] : undefined;
 
@@ -388,10 +432,15 @@ export default function App() {
                   type="button"
                   onClick={() => setTab(item.id)}
                   className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-slate-100 ${
-                    tab === item.id ? 'text-[#00F5D4] underline underline-offset-8' : ''
+                    isNavActive(item.id) ? 'text-[#00F5D4] underline underline-offset-8' : ''
                   }`}
                 >
                   <span>{item.label}</span>
+                  {item.id === 'pass' && passBadgeCount > 0 && (
+                    <span className="font-mono tabular-nums text-[11px] font-extrabold text-amber-300">
+                      {passBadgeCount}
+                    </span>
+                  )}
                   {item.id === 'friends' && pendingCount > 0 && (
                     <span className="font-mono tabular-nums text-[11px] font-extrabold text-[#FF2A85]">
                       {pendingCount}
@@ -466,10 +515,15 @@ export default function App() {
                 type="button"
                 onClick={() => setTab(item.id)}
                 className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                  tab === item.id ? 'text-[#00F5D4] font-bold' : 'text-slate-400'
+                  isNavActive(item.id) ? 'text-[#00F5D4] font-bold' : 'text-slate-400'
                 }`}
               >
                 <span>{item.label}</span>
+                {item.id === 'pass' && passBadgeCount > 0 && (
+                  <span className="font-mono tabular-nums text-[10px] font-extrabold text-amber-300">
+                    {passBadgeCount}
+                  </span>
+                )}
                 {item.id === 'friends' && pendingCount > 0 && (
                   <span className="font-mono tabular-nums text-[10px] font-extrabold text-[#FF2A85]">
                     {pendingCount}
@@ -542,6 +596,25 @@ export default function App() {
       )}
 
       <main className="flex-1 px-4 sm:px-6 py-5 sm:py-8">
+        {!roomState && isRoomsHub && (
+          <div className="max-w-5xl mx-auto w-full mb-5 flex items-center gap-6 border-b border-slate-800 text-sm font-semibold overflow-x-auto">
+            {ROOMS_HUB_TABS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`pb-3 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  tab === item.id
+                    ? 'border-[#00F5D4] text-[#00F5D4]'
+                    : 'border-transparent text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {roomState ? (
           <Suspense
             fallback={
@@ -581,6 +654,35 @@ export default function App() {
             <PublicRoomsView
               playerName={nameInput || playerName}
               onJoinRoom={handleJoinFromPublic}
+            />
+          </Suspense>
+        ) : tab === 'practice' ? (
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
+                Übungsmodus wird geladen...
+              </div>
+            }
+          >
+            <PracticeView />
+          </Suspense>
+        ) : tab === 'pass' ? (
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-xs text-slate-400">
+                Battle Pass wird geladen...
+              </div>
+            }
+          >
+            <PassAndWheelView
+              account={account}
+              initialSubTab={passSubTab}
+              onGoToProfile={() => setTab('profile')}
+              onSpinWheel={spinWheel}
+              onClaimQuest={claimQuest}
+              onClaimBattlePassTier={claimBattlePassTier}
+              onUpdateProfile={updateProfile}
+              onNotify={pushToast}
             />
           </Suspense>
         ) : tab === 'leaderboard' ? (
@@ -637,6 +739,7 @@ export default function App() {
               onUploadAvatar={uploadAvatarFile}
               onRemoveAvatar={removeAvatar}
               onScratchTicket={scratchTicket}
+              onOpenPass={openPass}
               onNotify={pushToast}
             />
           </Suspense>
@@ -833,10 +936,36 @@ export default function App() {
               <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
                 <Compass className="w-5 h-5 text-amber-300 shrink-0" />
                 <div>
-                  <div className="text-sm font-bold text-slate-100">Profil & Rubbellose</div>
-                  <div className="text-xs text-slate-400">Begleiter, Icons, Freunde & 1v1-Bilanz</div>
+                  <div className="text-sm font-bold text-slate-100">Pass, Quests & Glücksrad</div>
+                  <div className="text-xs text-slate-400">XP, Rubbellose, Begleiter & 1v1-Bilanz</div>
                 </div>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-slate-400">
+              <button
+                type="button"
+                onClick={() => setTab('practice')}
+                className="hover:text-[#00F5D4] transition-colors"
+              >
+                Übungsmodus
+              </button>
+              <span className="text-slate-700" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setTab('leaderboard')}
+                className="hover:text-[#00F5D4] transition-colors"
+              >
+                Rekorde
+              </button>
+              <span className="text-slate-700" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setTab('rules')}
+                className="hover:text-[#00F5D4] transition-colors"
+              >
+                Regeln
+              </button>
             </div>
 
             <PWAInstallButton />

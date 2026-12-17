@@ -96,6 +96,7 @@ function applyVerifiedCosmetics(
     equippedPet?: PetId;
     avatarAnimation?: AvatarAnimationId;
     avatarFrame?: AvatarFrameId;
+    level?: number;
   },
   verified: VerifiedAccountProfile
 ): boolean {
@@ -121,6 +122,14 @@ function applyVerifiedCosmetics(
     player.avatarFrame = verified.avatarFrame;
     changed = true;
   }
+  const nextLevel =
+    typeof verified.level === 'number' && Number.isFinite(verified.level) && verified.level >= 1
+      ? Math.floor(verified.level)
+      : undefined;
+  if (player.level !== nextLevel) {
+    player.level = nextLevel;
+    changed = true;
+  }
   return changed;
 }
 
@@ -134,6 +143,7 @@ interface InternalPlayer {
   equippedPet?: PetId;
   avatarAnimation?: AvatarAnimationId;
   avatarFrame?: AvatarFrameId;
+  level?: number;
   team?: TeamId;
   isHost: boolean;
   connected: boolean;
@@ -351,6 +361,7 @@ export class RoomManager {
         equippedPet: p.equippedPet,
         avatarAnimation: p.avatarAnimation,
         avatarFrame: p.avatarFrame,
+        level: p.level,
         team: p.team,
         isHost: p.isHost,
         connected: p.connected,
@@ -434,6 +445,10 @@ export class RoomManager {
         playersMap.set(p.id, {
           ...p,
           customAvatarUrl: safeCustomAvatarUrl(p.customAvatarUrl),
+          level:
+            typeof p.level === 'number' && Number.isFinite(p.level) && p.level >= 1
+              ? Math.floor(p.level)
+              : undefined,
           team: isValidTeamId(p.team) ? p.team : undefined,
           bestStreak: Number(p.bestStreak ?? 0),
           jokersUsedCount: Number(p.jokersUsedCount ?? 0),
@@ -3079,6 +3094,7 @@ export class RoomManager {
       equippedPet: p.equippedPet,
       avatarAnimation: p.avatarAnimation,
       avatarFrame: p.avatarFrame,
+      level: p.level,
       team: p.team,
       isHost: p.isHost,
       connected: p.connected,

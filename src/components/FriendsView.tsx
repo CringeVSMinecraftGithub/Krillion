@@ -213,7 +213,14 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                     size="md"
                   />
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-100 truncate">{u.displayName}</div>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-sm font-bold text-slate-100 truncate">{u.displayName}</span>
+                      {typeof u.level === 'number' && (
+                        <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-400 shrink-0">
+                          Lv. {u.level}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs font-mono text-slate-400 truncate">@{u.username}</div>
                   </div>
                 </div>
@@ -419,8 +426,15 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                     size="md"
                   />
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-100 truncate">
-                      {friend.displayName}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-sm font-bold text-slate-100 truncate">
+                        {friend.displayName}
+                      </span>
+                      {typeof friend.level === 'number' && (
+                        <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-400 shrink-0">
+                          Lv. {friend.level}
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-slate-400 flex items-center gap-2 font-mono tabular-nums">
                       <span className="text-slate-500">@{friend.username}</span>

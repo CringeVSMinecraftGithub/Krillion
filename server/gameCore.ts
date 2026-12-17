@@ -101,6 +101,7 @@ function applyVerifiedCosmetics(
     equippedPet?: PetId;
     avatarAnimation?: AvatarAnimationId;
     avatarFrame?: AvatarFrameId;
+    level?: number;
   },
   verified: VerifiedAccountProfile
 ): boolean {
@@ -126,6 +127,14 @@ function applyVerifiedCosmetics(
     player.avatarFrame = verified.avatarFrame;
     changed = true;
   }
+  const nextLevel =
+    typeof verified.level === 'number' && Number.isFinite(verified.level) && verified.level >= 1
+      ? Math.floor(verified.level)
+      : undefined;
+  if (player.level !== nextLevel) {
+    player.level = nextLevel;
+    changed = true;
+  }
   return changed;
 }
 
@@ -139,6 +148,7 @@ export interface SerializablePlayer {
   equippedPet?: PetId;
   avatarAnimation?: AvatarAnimationId;
   avatarFrame?: AvatarFrameId;
+  level?: number;
   team?: TeamId;
   isHost: boolean;
   connected: boolean;
@@ -603,6 +613,10 @@ function normalizeLoadedRoom(room: SerializableRoom, version: number): Serializa
   for (const p of Object.values(room.players ?? {})) {
     if (p.isHost) p.isReady = true;
     p.customAvatarUrl = safeCustomAvatarUrl(p.customAvatarUrl);
+    p.level =
+      typeof p.level === 'number' && Number.isFinite(p.level) && p.level >= 1
+        ? Math.floor(p.level)
+        : undefined;
     if (!isValidTeamId(p.team)) p.team = undefined;
     if (typeof p.bestStreak !== 'number') p.bestStreak = 0;
     if (typeof p.jokersUsedCount !== 'number') p.jokersUsedCount = 0;
@@ -2404,6 +2418,7 @@ export function buildClientRoomState(
     equippedPet: p.equippedPet,
     avatarAnimation: p.avatarAnimation,
     avatarFrame: p.avatarFrame,
+    level: p.level,
     team: p.team,
     isHost: p.isHost,
     connected: p.connected,

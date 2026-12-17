@@ -2,12 +2,22 @@ import crypto from 'crypto';
 import { customAlphabet } from 'nanoid';
 import {
   ACHIEVEMENT_CATALOG,
+  ACHIEVEMENT_XP_REWARD,
   BASE_AVATAR_SET,
+  BATTLE_PASS_BY_TIER,
+  BATTLE_PASS_SEASON_ID,
+  REWARD_BY_ID,
+  WHEEL_STREAK_BONUS_INTERVAL,
+  computeLevelProgress,
+  getActiveQuestDefinitions,
+  getPreviousUtcDayKey,
+  getUtcDayKey,
   hasUnlockedAnimation,
   hasUnlockedAvatar,
   hasUnlockedFrame,
   hasUnlockedPet,
   pickWeightedReward,
+  pickWheelWedge,
   VALID_ANIMATION_IDS,
   VALID_FRAME_IDS,
   VALID_PET_IDS,
@@ -25,6 +35,8 @@ import {
   type FriendSummary,
   type H2HRecord,
   type PetId,
+  type PlayerQuestState,
+  type QuestMetric,
   type RewardDefinition,
   type RoomInviteKind,
   type RoomInviteRecord,
@@ -32,6 +44,7 @@ import {
   type SocialSnapshot,
   type TeamId,
   type UserMiniProfile,
+  type WheelSpinResult,
 } from '../src/shared/types.ts';
 import {
   kvDel,
@@ -49,14 +62,16 @@ const generateItemId = customAlphabet('abcdefghjkmnpqrstuvwxyz23456789', 10);
 
 const USERNAME_RE = /^[a-zA-Z0-9äöüÄÖÜß._-]{3,20}$/;
 const USER_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+const QUEST_ID_RE = /^[a-zA-Z0-9_:-]{4,80}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const ROOM_CODE_RE = /^[A-Z0-9]{4,8}$/;
 const BASE64_RE = /^[A-Za-z0-9+/=]+$/;
+const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const SESSION_TTL_SEC = 60 * 60 * 24 * 30; // 30 days
 const INVITE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_AVATAR_BYTES = 200_000;
-const MAX_STORED_TICKETS = 40;
+const MAX_STORED_TICKETS = 60;
 
 const VALID_COLORS = new Set<string>(PLAYER_COLORS);
 const VALID_AVATARS = new Set<string>(AVATAR_IDS);
@@ -71,6 +86,11 @@ const keyFriends = (userId: string) => `kt:friends:${userId}`;
 const keyFreqIn = (userId: string) => `kt:freq_in:${userId}`;
 const keyFreqOut = (userId: string) => `kt:freq_out:${userId}`;
 const keyInvites = (userId: string) => `kt:invites:${userId}`;
+const keyClaims = (userId: string) => `kt:claims:${userId}`;
+
+function cryptoRandomUnit(): number {
+  return crypto.randomInt(0, 1_000_000) / 1_000_000;
+}
 
 interface AccountRecord {
   id: string;
@@ -90,6 +110,13 @@ interface AccountRecord {
   achievements: AchievementId[];
   scratchTickets: ScratchTicket[];
   bonusStars: number;
+  xp: number;
+  showLevelInGame: boolean;
+  lastWheelSpinDay?: string;
+  wheelStreak: number;
+  quests: PlayerQuestState[];
+  battlePassSeasonId: string;
+  claimedBattlePassTiers: number[];
   stats: AccountStats;
   createdAt: number;
   updatedAt: number;
@@ -129,6 +156,7 @@ export interface VerifiedAccountProfile {
   equippedPet?: PetId;
   avatarAnimation?: AvatarAnimationId;
   avatarFrame?: AvatarFrameId;
+  level?: number;
   unlockedRewards: string[];
 }
 
@@ -151,6 +179,9 @@ function defaultStats(): AccountStats {
     teamWins: 0,
     clutchSaves: 0,
     friendsCount: 0,
+    wheelSpins: 0,
+    questsCompleted: 0,
+    ticketsScratched: 0,
   };
 }
 
@@ -166,6 +197,17 @@ function normalizeRecord(raw: AccountRecord): AccountRecord {
       ? (raw.avatar as AvatarId)
       : 'fish';
   const safeAvatar: AvatarId = hasUnlockedAvatar(unlocked, avatar) ? avatar : 'fish';
+  const sameSeason = raw.battlePassSeasonId === BATTLE_PASS_SEASON_ID;
+  const claimedTiers =
+    sameSeason && Array.isArray(raw.claimedBattlePassTiers)
+      ? Array.from(
+          new Set(
+            raw.claimedBattlePassTiers
+              .map((n) => Number(n))
+              .filter((n) => Number.isInteger(n) && Boolean(BATTLE_PASS_BY_TIER[n]))
+          )
+        ).sort((a, b) => a - b)
+      : [];
   return {
     ...raw,
     displayName: sanitizeDisplayName(String(raw.displayName || raw.username), raw.username),
@@ -192,8 +234,50 @@ function normalizeRecord(raw: AccountRecord): AccountRecord {
     achievements: Array.isArray(raw.achievements) ? raw.achievements : [],
     scratchTickets: Array.isArray(raw.scratchTickets) ? raw.scratchTickets : [],
     bonusStars: Number(raw.bonusStars) || 0,
+    xp: Math.max(0, Math.floor(Number(raw.xp) || 0)),
+    showLevelInGame: raw.showLevelInGame !== false,
+    lastWheelSpinDay:
+      typeof raw.lastWheelSpinDay === 'string' && DAY_KEY_RE.test(raw.lastWheelSpinDay)
+        ? raw.lastWheelSpinDay
+        : undefined,
+    wheelStreak: Math.max(0, Math.floor(Number(raw.wheelStreak) || 0)),
+    quests: Array.isArray(raw.quests) ? raw.quests : [],
+    battlePassSeasonId: BATTLE_PASS_SEASON_ID,
+    claimedBattlePassTiers: claimedTiers,
     stats: { ...defaultStats(), ...(raw.stats ?? {}) },
   };
+}
+
+function syncQuestsForNow(rec: AccountRecord, now = Date.now()): PlayerQuestState[] {
+  const { dayKey, weekKey, daily, weekly } = getActiveQuestDefinitions(now);
+  const existing = new Map<string, PlayerQuestState>();
+  for (const q of rec.quests) {
+    if (q && typeof q.id === 'string') existing.set(q.id, q);
+  }
+  const buildList = (defs: typeof daily, periodKey: string): PlayerQuestState[] =>
+    defs.map((def) => {
+      const id = `${def.frequency}:${periodKey}:${def.key}`;
+      const prev = existing.get(id);
+      const progress = Math.min(def.target, Math.max(0, Math.floor(Number(prev?.progress ?? 0))));
+      return {
+        id,
+        key: def.key,
+        periodKey,
+        frequency: def.frequency,
+        title: def.title,
+        description: def.description,
+        metric: def.metric,
+        target: def.target,
+        progress,
+        xpReward: def.xpReward,
+        ticketReward: def.ticketReward,
+        claimed: Boolean(prev?.claimed),
+        claimedAt: typeof prev?.claimedAt === 'number' ? prev.claimedAt : undefined,
+      };
+    });
+  const synced = [...buildList(daily, dayKey), ...buildList(weekly, weekKey)];
+  rec.quests = synced;
+  return synced;
 }
 
 function buildAvatarUrl(rec: AccountRecord): string | undefined {
@@ -201,8 +285,11 @@ function buildAvatarUrl(rec: AccountRecord): string | undefined {
   return `/api/avatar?id=${encodeURIComponent(rec.id)}&v=${rec.avatarVersion}`;
 }
 
-export function toPublicAccount(raw: AccountRecord): AccountPublic {
+export function toPublicAccount(raw: AccountRecord, now = Date.now()): AccountPublic {
   const rec = normalizeRecord(raw);
+  const quests = syncQuestsForNow(rec, now);
+  const lp = computeLevelProgress(rec.xp);
+  const todayKey = getUtcDayKey(now);
   return {
     id: rec.id,
     username: rec.username,
@@ -221,6 +308,17 @@ export function toPublicAccount(raw: AccountRecord): AccountPublic {
     achievements: [...rec.achievements],
     scratchTickets: rec.scratchTickets.slice(-MAX_STORED_TICKETS),
     bonusStars: rec.bonusStars,
+    xp: lp.xp,
+    level: lp.level,
+    xpIntoLevel: lp.xpIntoLevel,
+    xpForNextLevel: lp.xpForNextLevel,
+    showLevelInGame: rec.showLevelInGame,
+    lastWheelSpinDay: rec.lastWheelSpinDay,
+    wheelStreak: rec.wheelStreak,
+    canSpinWheelToday: rec.lastWheelSpinDay !== todayKey,
+    quests,
+    battlePassSeasonId: rec.battlePassSeasonId,
+    claimedBattlePassTiers: [...rec.claimedBattlePassTiers],
     stats: { ...rec.stats },
     createdAt: rec.createdAt,
   };
@@ -238,6 +336,7 @@ function toMiniProfile(raw: AccountRecord): UserMiniProfile {
     equippedPet: rec.equippedPet,
     avatarAnimation: rec.avatarAnimation,
     avatarFrame: rec.avatarFrame,
+    level: rec.showLevelInGame !== false ? computeLevelProgress(rec.xp).level : undefined,
   };
 }
 
@@ -289,6 +388,36 @@ function trimTickets(tickets: ScratchTicket[]): ScratchTicket[] {
   return [...scratched, ...unscratched].slice(-MAX_STORED_TICKETS);
 }
 
+function grantTickets(rec: AccountRecord, count: number, reason: string, now = Date.now()): void {
+  const n = Math.max(0, Math.min(20, Math.floor(count)));
+  for (let i = 0; i < n; i++) {
+    rec.scratchTickets.push({
+      id: `t_${generateItemId()}`,
+      reason,
+      createdAt: now,
+      scratched: false,
+    });
+  }
+  if (n > 0) {
+    rec.scratchTickets = trimTickets(rec.scratchTickets);
+  }
+}
+
+function incrementQuests(
+  rec: AccountRecord,
+  deltas: Partial<Record<QuestMetric, number>>,
+  now = Date.now()
+): void {
+  const quests = syncQuestsForNow(rec, now);
+  for (const q of quests) {
+    if (q.claimed) continue;
+    const raw = deltas[q.metric];
+    if (typeof raw === 'number' && raw > 0) {
+      q.progress = Math.min(q.target, q.progress + Math.floor(raw));
+    }
+  }
+}
+
 function evaluateAchievements(rec: AccountRecord, now = Date.now()): AchievementId[] {
   const owned = new Set<AchievementId>(rec.achievements);
   const newlyUnlocked: AchievementId[] = [];
@@ -299,16 +428,9 @@ function evaluateAchievements(rec: AccountRecord, now = Date.now()): Achievement
       owned.add(def.id);
       rec.achievements.push(def.id);
       newlyUnlocked.push(def.id);
-      rec.scratchTickets.push({
-        id: `t_${generateItemId()}`,
-        reason: `Auszeichnung: ${def.title}`,
-        createdAt: now,
-        scratched: false,
-      });
+      rec.xp += ACHIEVEMENT_XP_REWARD;
+      grantTickets(rec, 1, `Auszeichnung: ${def.title}`, now);
     }
-  }
-  if (newlyUnlocked.length > 0) {
-    rec.scratchTickets = trimTickets(rec.scratchTickets);
   }
   return newlyUnlocked;
 }
@@ -354,6 +476,7 @@ export async function resolveVerifiedAccountProfile(
     equippedPet: rec.equippedPet,
     avatarAnimation: rec.avatarAnimation,
     avatarFrame: rec.avatarFrame,
+    level: rec.showLevelInGame !== false ? computeLevelProgress(rec.xp).level : undefined,
     unlockedRewards: [...rec.unlockedRewards],
   };
 }
@@ -429,6 +552,12 @@ export async function registerAccount(params: {
         },
       ],
       bonusStars: 0,
+      xp: 0,
+      showLevelInGame: true,
+      wheelStreak: 0,
+      quests: [],
+      battlePassSeasonId: BATTLE_PASS_SEASON_ID,
+      claimedBattlePassTiers: [],
       stats: defaultStats(),
       createdAt: now,
       updatedAt: now,
@@ -508,6 +637,7 @@ export async function deleteAccount(
     kvDel(keyFreqIn(userId)),
     kvDel(keyFreqOut(userId)),
     kvDel(keyInvites(userId)),
+    kvDel(keyClaims(userId)),
   ]);
   return { ok: true, status: 200, data: { ok: true } };
 }
@@ -522,6 +652,7 @@ export async function updateAccountProfile(
     equippedPet?: unknown;
     avatarAnimation?: unknown;
     avatarFrame?: unknown;
+    showLevelInGame?: unknown;
   }
 ): Promise<ServiceResult<{ account: AccountPublic }>> {
   const rec = await loadAccountById(userId);
@@ -606,6 +737,10 @@ export async function updateAccountProfile(
     } else {
       return { ok: false, status: 400, error: 'Ungültiger Rahmen.' };
     }
+  }
+
+  if (typeof patch.showLevelInGame === 'boolean') {
+    rec.showLevelInGame = patch.showLevelInGame;
   }
 
   await saveAccount(rec);
@@ -1068,7 +1203,7 @@ export async function respondRoomInvite(
   };
 }
 
-// ==================== SCRATCH CARDS & MATCH OUTCOMES ====================
+// ==================== SCRATCH CARDS, WHEEL, QUESTS & BATTLE PASS ====================
 export async function scratchTicket(
   myId: string,
   ticketIdRaw: unknown
@@ -1081,40 +1216,299 @@ export async function scratchTicket(
   }>
 > {
   const ticketId = String(ticketIdRaw ?? '').trim();
-  const rec = await loadAccountById(myId);
-  if (!rec) return { ok: false, status: 404, error: 'Konto nicht gefunden.' };
-
-  const ticket = rec.scratchTickets.find((t) => t.id === ticketId);
-  if (!ticket) {
-    return { ok: false, status: 404, error: 'Rubbellos nicht gefunden.' };
+  if (!USER_ID_RE.test(ticketId)) {
+    return { ok: false, status: 400, error: 'Ungültiges Rubbellos.' };
   }
-  if (ticket.scratched) {
+  const now = Date.now();
+  const claimField = `scratch:${ticketId}`;
+  const acquired = await kvHSetNX(keyClaims(myId), claimField, String(now));
+  if (!acquired) {
     return { ok: false, status: 409, error: 'Dieses Rubbellos wurde bereits aufgerubbelt.' };
   }
 
-  const reward = pickWeightedReward(rec.unlockedRewards);
+  try {
+    const rec = await loadAccountById(myId);
+    if (!rec) {
+      await kvHDel(keyClaims(myId), claimField).catch(() => {});
+      return { ok: false, status: 404, error: 'Konto nicht gefunden.' };
+    }
+
+    const ticket = rec.scratchTickets.find((t) => t.id === ticketId);
+    if (!ticket) {
+      await kvHDel(keyClaims(myId), claimField).catch(() => {});
+      return { ok: false, status: 404, error: 'Rubbellos nicht gefunden.' };
+    }
+    if (ticket.scratched) {
+      return { ok: false, status: 409, error: 'Dieses Rubbellos wurde bereits aufgerubbelt.' };
+    }
+
+    const reward = pickWeightedReward(rec.unlockedRewards, {
+      pool: 'scratch',
+      randomFn: cryptoRandomUnit,
+    });
+    ticket.scratched = true;
+    ticket.scratchedAt = now;
+    if (reward) {
+      rec.unlockedRewards.push(reward.id);
+      ticket.rewardId = reward.id;
+    } else {
+      rec.bonusStars += 1;
+      ticket.bonusStar = true;
+    }
+
+    rec.stats.ticketsScratched += 1;
+    incrementQuests(rec, { tickets_scratched: 1 }, now);
+    evaluateAchievements(rec, now);
+
+    await saveAccount(rec);
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        ticket: { ...ticket },
+        reward,
+        bonusStar: !reward,
+        account: toPublicAccount(rec, now),
+      },
+    };
+  } catch (err) {
+    await kvHDel(keyClaims(myId), claimField).catch(() => {});
+    throw err;
+  }
+}
+
+export async function spinDailyWheel(myId: string): Promise<ServiceResult<WheelSpinResult>> {
   const now = Date.now();
-  ticket.scratched = true;
-  ticket.scratchedAt = now;
-  if (reward) {
-    rec.unlockedRewards.push(reward.id);
-    ticket.rewardId = reward.id;
-  } else {
-    rec.bonusStars += 1;
-    ticket.bonusStar = true;
+  const todayKey = getUtcDayKey(now);
+  const claimField = `wheel:${todayKey}`;
+  const acquired = await kvHSetNX(keyClaims(myId), claimField, String(now));
+  if (!acquired) {
+    return { ok: false, status: 409, error: 'Du hast heute bereits am Glücksrad gedreht.' };
   }
 
-  await saveAccount(rec);
-  return {
-    ok: true,
-    status: 200,
-    data: {
-      ticket: { ...ticket },
-      reward,
-      bonusStar: !reward,
-      account: toPublicAccount(rec),
-    },
-  };
+  try {
+    const rec = await loadAccountById(myId);
+    if (!rec) {
+      await kvHDel(keyClaims(myId), claimField).catch(() => {});
+      return { ok: false, status: 404, error: 'Konto nicht gefunden.' };
+    }
+    if (rec.lastWheelSpinDay === todayKey) {
+      return { ok: false, status: 409, error: 'Du hast heute bereits am Glücksrad gedreht.' };
+    }
+
+    const yesterdayKey = getPreviousUtcDayKey(now);
+    const wheelStreak = rec.lastWheelSpinDay === yesterdayKey ? rec.wheelStreak + 1 : 1;
+    rec.lastWheelSpinDay = todayKey;
+    rec.wheelStreak = wheelStreak;
+    rec.stats.wheelSpins += 1;
+
+    const { index: wedgeIndex, wedge } = pickWheelWedge(cryptoRandomUnit);
+    let xpGained = wedge.xp ?? 0;
+    let ticketsGained = wedge.tickets ?? 0;
+    let bonusStarsGained = wedge.bonusStars ?? 0;
+    let reward: RewardDefinition | null = null;
+
+    if (wedge.kind === 'special') {
+      reward =
+        pickWeightedReward(rec.unlockedRewards, { pool: 'wheel', randomFn: cryptoRandomUnit }) ??
+        pickWeightedReward(rec.unlockedRewards, { pool: 'any', randomFn: cryptoRandomUnit });
+      if (reward) {
+        rec.unlockedRewards.push(reward.id);
+      } else {
+        ticketsGained += 2;
+        xpGained += 300;
+        bonusStarsGained += 2;
+      }
+    }
+
+    if (xpGained > 0) rec.xp += xpGained;
+    if (ticketsGained > 0) {
+      grantTickets(rec, ticketsGained, `Glücksrad: ${wedge.label}`, now);
+    }
+    if (bonusStarsGained > 0) rec.bonusStars += bonusStarsGained;
+
+    let streakBonusTicket = false;
+    if (wheelStreak > 0 && wheelStreak % WHEEL_STREAK_BONUS_INTERVAL === 0) {
+      streakBonusTicket = true;
+      ticketsGained += 1;
+      grantTickets(rec, 1, `Glücksrad-Serie: ${wheelStreak} Tage`, now);
+    }
+
+    incrementQuests(rec, { wheel_spins: 1 }, now);
+    evaluateAchievements(rec, now);
+    await saveAccount(rec);
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        wedgeIndex,
+        wedge,
+        reward,
+        xpGained,
+        ticketsGained,
+        bonusStarsGained,
+        streakBonusTicket,
+        wheelStreak,
+        account: toPublicAccount(rec, now),
+      },
+    };
+  } catch (err) {
+    await kvHDel(keyClaims(myId), claimField).catch(() => {});
+    throw err;
+  }
+}
+
+export async function claimQuest(
+  myId: string,
+  questIdRaw: unknown
+): Promise<
+  ServiceResult<{
+    quest: PlayerQuestState;
+    xpGained: number;
+    ticketsGained: number;
+    account: AccountPublic;
+  }>
+> {
+  const questId = String(questIdRaw ?? '').trim();
+  if (!QUEST_ID_RE.test(questId)) {
+    return { ok: false, status: 400, error: 'Ungültige Quest-ID.' };
+  }
+  const now = Date.now();
+  const claimField = `quest:${questId}`;
+  const acquired = await kvHSetNX(keyClaims(myId), claimField, String(now));
+  if (!acquired) {
+    return { ok: false, status: 409, error: 'Diese Quest-Belohnung wurde bereits abgeholt.' };
+  }
+
+  try {
+    const rec = await loadAccountById(myId);
+    if (!rec) {
+      await kvHDel(keyClaims(myId), claimField).catch(() => {});
+      return { ok: false, status: 404, error: 'Konto nicht gefunden.' };
+    }
+    const quests = syncQuestsForNow(rec, now);
+    const quest = quests.find((q) => q.id === questId);
+    if (!quest) {
+      await kvHDel(keyClaims(myId), claimField).catch(() => {});
+      return { ok: false, status: 404, error: 'Quest nicht gefunden oder abgelaufen.' };
+    }
+    if (quest.claimed) {
+      return { ok: false, status: 409, error: 'Diese Quest-Belohnung wurde bereits abgeholt.' };
+    }
+    if (quest.progress < quest.target) {
+      await kvHDel(keyClaims(myId), claimField).catch(() => {});
+      return { ok: false, status: 400, error: 'Diese Quest ist noch nicht abgeschlossen.' };
+    }
+
+    quest.claimed = true;
+    quest.claimedAt = now;
+    const xpGained = quest.xpReward;
+    const ticketsGained = quest.ticketReward;
+    rec.xp += xpGained;
+    if (ticketsGained > 0) {
+      grantTickets(rec, ticketsGained, `Quest: ${quest.title}`, now);
+    }
+    rec.stats.questsCompleted += 1;
+    evaluateAchievements(rec, now);
+    await saveAccount(rec);
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        quest: { ...quest },
+        xpGained,
+        ticketsGained,
+        account: toPublicAccount(rec, now),
+      },
+    };
+  } catch (err) {
+    await kvHDel(keyClaims(myId), claimField).catch(() => {});
+    throw err;
+  }
+}
+
+export async function claimBattlePassTier(
+  myId: string,
+  tierRaw: unknown
+): Promise<
+  ServiceResult<{
+    tier: number;
+    reward: RewardDefinition | null;
+    ticketsGained: number;
+    bonusStarsGained: number;
+    account: AccountPublic;
+  }>
+> {
+  const tier = Number(tierRaw);
+  const def = Number.isInteger(tier) ? BATTLE_PASS_BY_TIER[tier] : undefined;
+  if (!def) {
+    return { ok: false, status: 400, error: 'Ungültige Battle-Pass-Stufe.' };
+  }
+  const now = Date.now();
+  const claimField = `bp:${BATTLE_PASS_SEASON_ID}:${tier}`;
+  const acquired = await kvHSetNX(keyClaims(myId), claimField, String(now));
+  if (!acquired) {
+    return { ok: false, status: 409, error: 'Diese Stufe wurde bereits abgeholt.' };
+  }
+
+  try {
+    const rec = await loadAccountById(myId);
+    if (!rec) {
+      await kvHDel(keyClaims(myId), claimField).catch(() => {});
+      return { ok: false, status: 404, error: 'Konto nicht gefunden.' };
+    }
+    if (rec.claimedBattlePassTiers.includes(tier)) {
+      return { ok: false, status: 409, error: 'Diese Stufe wurde bereits abgeholt.' };
+    }
+    const { level } = computeLevelProgress(rec.xp);
+    if (level < tier) {
+      await kvHDel(keyClaims(myId), claimField).catch(() => {});
+      return { ok: false, status: 403, error: `Ab Level ${tier} freigeschaltet.` };
+    }
+
+    rec.claimedBattlePassTiers.push(tier);
+    rec.claimedBattlePassTiers.sort((a, b) => a - b);
+
+    let reward: RewardDefinition | null = null;
+    let ticketsGained = def.tickets ?? 0;
+    let bonusStarsGained = 0;
+
+    if (def.rewardId) {
+      const rDef = REWARD_BY_ID[def.rewardId] ?? null;
+      if (rDef && !rec.unlockedRewards.includes(rDef.id)) {
+        rec.unlockedRewards.push(rDef.id);
+        reward = rDef;
+      } else if (rDef) {
+        ticketsGained += 1;
+        bonusStarsGained += 2;
+      }
+    }
+
+    if (ticketsGained > 0) {
+      grantTickets(rec, ticketsGained, `Battle Pass · Lv. ${tier}`, now);
+    }
+    if (bonusStarsGained > 0) {
+      rec.bonusStars += bonusStarsGained;
+    }
+
+    await saveAccount(rec);
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        tier,
+        reward,
+        ticketsGained,
+        bonusStarsGained,
+        account: toPublicAccount(rec, now),
+      },
+    };
+  } catch (err) {
+    await kvHDel(keyClaims(myId), claimField).catch(() => {});
+    throw err;
+  }
 }
 
 export interface MatchParticipantOutcome {
@@ -1144,26 +1538,58 @@ export async function recordAccountMatchOutcome(params: {
     if (signedIn.length === 0) return;
     const now = Date.now();
 
-    // 1. Update personal stats + achievements + scratch tickets
+    // 1. Update personal stats + XP + milestone tickets + quests + achievements
     for (const p of signedIn) {
       const rec = await loadAccountById(p.accountId);
       if (!rec) continue;
+      const words = Math.max(0, Math.floor(p.correctWordsTotal));
+      const krillion = Math.max(0, Math.floor(p.krillionCount));
+      const streak = Math.max(0, Math.floor(p.bestStreak));
+      const depth = Math.max(0, Math.floor(p.depthMeters));
+      const jokers = Math.max(0, Math.floor(p.jokersUsedCount));
+
       rec.stats.gamesPlayed += 1;
       if (p.isWinner) rec.stats.gamesWon += 1;
-      rec.stats.correctWords += Math.max(0, Math.floor(p.correctWordsTotal));
-      rec.stats.krillionHits += Math.max(0, Math.floor(p.krillionCount));
-      rec.stats.bestStreak = Math.max(rec.stats.bestStreak, Math.max(0, Math.floor(p.bestStreak)));
-      rec.stats.bestDepthMeters = Math.max(
-        rec.stats.bestDepthMeters,
-        Math.max(0, Math.floor(p.depthMeters))
-      );
-      rec.stats.jokersUsed += Math.max(0, Math.floor(p.jokersUsedCount));
+      rec.stats.correctWords += words;
+      rec.stats.krillionHits += krillion;
+      rec.stats.bestStreak = Math.max(rec.stats.bestStreak, streak);
+      rec.stats.bestDepthMeters = Math.max(rec.stats.bestDepthMeters, depth);
+      rec.stats.jokersUsed += jokers;
       if (params.teamMode && p.isWinner) {
         rec.stats.teamWins += 1;
       }
       if (typeof p.closestSaveMs === 'number' && p.closestSaveMs <= 1500) {
         rec.stats.clutchSaves += 1;
       }
+
+      const matchXp =
+        25 +
+        (p.isWinner ? 50 : 0) +
+        Math.min(60, words * 4) +
+        Math.min(60, krillion * 20) +
+        (params.teamMode ? 15 : 0);
+      rec.xp += matchXp;
+
+      if (rec.stats.gamesPlayed % 5 === 0) {
+        grantTickets(rec, 1, `Meilenstein: ${rec.stats.gamesPlayed} Partien`, now);
+      }
+      if (p.isWinner && rec.stats.gamesWon % 3 === 0) {
+        grantTickets(rec, 1, `Sieges-Meilenstein: ${rec.stats.gamesWon} Siege`, now);
+      }
+
+      incrementQuests(
+        rec,
+        {
+          games_played: 1,
+          games_won: p.isWinner ? 1 : 0,
+          correct_words: words,
+          krillion_hits: krillion,
+          jokers_used: jokers,
+          team_wins: params.teamMode && p.isWinner ? 1 : 0,
+          depth_5k: depth >= 5000 ? 1 : 0,
+        },
+        now
+      );
       evaluateAchievements(rec, now);
       await saveAccount(rec);
     }

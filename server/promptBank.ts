@@ -3,6 +3,7 @@ import {
   CATEGORY_LABELS,
   type CategoryId,
   type Difficulty,
+  type PracticePromptPublic,
   type RarityTier,
   type RoomSettings,
   type WordValidationResult,
@@ -17,6 +18,8 @@ import {
   type DictionaryAnalysis,
 } from './germanDictionary.ts';
 import { PROMPTS_CULTURE_SPORT } from './promptsCultureSport.ts';
+import { PROMPTS_EXPANDED_A } from './promptsExpandedA.ts';
+import { PROMPTS_EXPANDED_B } from './promptsExpandedB.ts';
 import { PROMPTS_FOOD_HOME } from './promptsFoodHome.ts';
 import { PROMPTS_INTERACTIVE_A } from './promptsInteractiveA.ts';
 import { PROMPTS_INTERACTIVE_B } from './promptsInteractiveB.ts';
@@ -38,6 +41,8 @@ const PROMPTS: PromptDefinition[] = [
   ...PROMPTS_LIFE_FUN_B,
   ...PROMPTS_INTERACTIVE_A,
   ...PROMPTS_INTERACTIVE_B,
+  ...PROMPTS_EXPANDED_A,
+  ...PROMPTS_EXPANDED_B,
 ];
 
 const PROMPTS_BY_ID = new Map<string, PromptDefinition>();
@@ -1012,6 +1017,45 @@ export function getCategoryLabel(category: CategoryId): string {
 
 export function getPromptById(id: string): PromptDefinition | undefined {
   return PROMPTS_BY_ID.get(id);
+}
+
+export function getCategoryPromptCounts(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const p of PROMPTS) {
+    counts[p.category] = (counts[p.category] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export function getPracticePrompt(options?: {
+  category?: CategoryId;
+  difficulty?: Difficulty;
+  excludeIds?: string[];
+}): PracticePromptPublic | null {
+  let pool = PROMPTS.filter((p) => p.category !== 'eigene');
+  if (options?.category && options.category !== 'eigene') {
+    const byCat = pool.filter((p) => p.category === options.category);
+    if (byCat.length > 0) pool = byCat;
+  }
+  if (options?.difficulty) {
+    const byDiff = pool.filter((p) => p.difficulty === options.difficulty);
+    if (byDiff.length > 0) pool = byDiff;
+  }
+  if (pool.length === 0) return null;
+  const exclude = new Set((options?.excludeIds ?? []).slice(0, 60));
+  const fresh = pool.filter((p) => !exclude.has(p.id));
+  const candidates = fresh.length > 0 ? fresh : pool;
+  const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+  return {
+    id: chosen.id,
+    category: chosen.category,
+    categoryLabel: getCategoryLabel(chosen.category),
+    difficulty: chosen.difficulty,
+    promptText: chosen.promptText,
+    constraintHint: chosen.constraintHint,
+    commonExamples: chosen.commonExamples.slice(0, 6),
+    rareExamples: chosen.rareExamples.slice(0, 6),
+  };
 }
 
 export const ALL_PROMPTS_COUNT = PROMPTS.length;

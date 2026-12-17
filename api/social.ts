@@ -1,5 +1,7 @@
 import {
   cancelFriendRequest,
+  claimBattlePassTier,
+  claimQuest,
   getSocialSnapshot,
   removeFriend,
   resolveSessionAccount,
@@ -9,6 +11,7 @@ import {
   searchAccounts,
   sendFriendRequest,
   sendRoomInvite,
+  spinDailyWheel,
 } from '../server/accountService.ts';
 import { RATE_LIMIT_ERROR_MESSAGE, checkRateLimit } from '../server/rateLimit.ts';
 import {
@@ -119,6 +122,48 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
       if (action === 'scratch_ticket') {
         const result = await scratchTicket(rec.id, body.ticketId);
+        if (!result.ok || !result.data) {
+          sendJson(res, result.status, { error: result.error });
+          return;
+        }
+        sendJson(res, 200, result.data);
+        return;
+      }
+
+      if (action === 'spin_wheel') {
+        if (!checkRateLimit(`social:wheel:${rec.id}`, 10, 5 * 60_000)) {
+          sendJson(res, 429, { error: RATE_LIMIT_ERROR_MESSAGE });
+          return;
+        }
+        const result = await spinDailyWheel(rec.id);
+        if (!result.ok || !result.data) {
+          sendJson(res, result.status, { error: result.error });
+          return;
+        }
+        sendJson(res, 200, result.data);
+        return;
+      }
+
+      if (action === 'claim_quest') {
+        if (!checkRateLimit(`social:quest:${rec.id}`, 40, 5 * 60_000)) {
+          sendJson(res, 429, { error: RATE_LIMIT_ERROR_MESSAGE });
+          return;
+        }
+        const result = await claimQuest(rec.id, body.questId);
+        if (!result.ok || !result.data) {
+          sendJson(res, result.status, { error: result.error });
+          return;
+        }
+        sendJson(res, 200, result.data);
+        return;
+      }
+
+      if (action === 'claim_battle_pass') {
+        if (!checkRateLimit(`social:bp:${rec.id}`, 40, 5 * 60_000)) {
+          sendJson(res, 429, { error: RATE_LIMIT_ERROR_MESSAGE });
+          return;
+        }
+        const result = await claimBattlePassTier(rec.id, body.tier);
         if (!result.ok || !result.data) {
           sendJson(res, result.status, { error: result.error });
           return;

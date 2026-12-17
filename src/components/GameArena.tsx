@@ -1137,7 +1137,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-7 gap-1.5" role="group" aria-label="Avatar wählen">
+                <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Avatar wählen">
                   {visibleAvatarIds.map((avatarId) => {
                     const imgSrc = AVATAR_IMAGE_MAP[avatarId];
                     const Icon = AVATAR_ICON_MAP[avatarId];
@@ -1273,6 +1273,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
                                       <span className="text-[11px] text-slate-400 ml-1">(Du)</span>
                                     )}
                                   </span>
+                                  {typeof p.level === 'number' && (
+                                    <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                                      Lv. {p.level}
+                                    </span>
+                                  )}
                                   {p.isHost && <Crown className="w-3 h-3 text-amber-400 shrink-0" />}
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
@@ -1366,6 +1371,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
                               <span className="text-xs text-slate-400 ml-1">(Du)</span>
                             )}
                           </span>
+                          {typeof p.level === 'number' && (
+                            <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                              Lv. {p.level}
+                            </span>
+                          )}
                           {p.isHost && <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
                         </div>
 
@@ -1744,6 +1754,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
                         glow={idx === 0}
                       />
                       <span>{p.name}</span>
+                      {typeof p.level === 'number' && (
+                        <span className="text-[11px] font-mono tabular-nums font-normal text-slate-400 shrink-0">
+                          Lv. {p.level}
+                        </span>
+                      )}
                       {isTeamMode && p.team && (
                         <span
                           className="text-[10px] font-bold"
@@ -2128,6 +2143,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       <span className={m.id === room.myPlayerId ? 'font-bold text-slate-50' : ''}>
                         {m.name}
                       </span>
+                      {typeof m.level === 'number' && (
+                        <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+                          Lv. {m.level}
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2189,6 +2209,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     {p.name}
                     {isMe && <span className="text-[11px] text-slate-400 ml-1">(Du)</span>}
                   </span>
+                  {typeof p.level === 'number' && (
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                      Lv. {p.level}
+                    </span>
+                  )}
                 </div>
                 <span className="text-xs font-mono tabular-nums font-bold text-[#00F5D4] shrink-0">
                   {p.depthMeters.toLocaleString('de-DE')} m

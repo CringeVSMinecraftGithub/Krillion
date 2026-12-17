@@ -104,6 +104,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           equippedPet: body.equippedPet,
           avatarAnimation: body.avatarAnimation,
           avatarFrame: body.avatarFrame,
+          showLevelInGame: body.showLevelInGame,
         });
         if (!result.ok || !result.data) {
           sendJson(res, result.status, { error: result.error });

@@ -29,6 +29,16 @@ export type CategoryId =
   | 'fantasie'
   | 'zukunft'
   | 'duell'
+  | 'geschichte'
+  | 'mythologie'
+  | 'technik'
+  | 'gesundheit'
+  | 'mode'
+  | 'autos'
+  | 'musik'
+  | 'pflanzen'
+  | 'hobbies'
+  | 'psychologie'
   | 'eigene';
 
 export const CATEGORY_LABELS: Record<CategoryId, string> = {
@@ -56,6 +66,16 @@ export const CATEGORY_LABELS: Record<CategoryId, string> = {
   fantasie: 'Fantasie & Mythen',
   zukunft: 'Zukunft & Retro',
   duell: 'Wort-Challenges',
+  geschichte: 'Geschichte & Epochen',
+  mythologie: 'Mythologie & Götter',
+  technik: 'Technik & Erfindungen',
+  gesundheit: 'Medizin & Gesundheit',
+  mode: 'Mode & Style',
+  autos: 'Autos & Mobilität',
+  musik: 'Musik & Bands',
+  pflanzen: 'Pflanzen & Garten',
+  hobbies: 'Hobbys & Handwerk',
+  psychologie: 'Gefühle & Charakter',
   eigene: 'Eigene Aufgaben',
 };
 
@@ -84,6 +104,16 @@ export const PLAYABLE_CATEGORIES: CategoryId[] = [
   'fantasie',
   'zukunft',
   'duell',
+  'geschichte',
+  'mythologie',
+  'technik',
+  'gesundheit',
+  'mode',
+  'autos',
+  'musik',
+  'pflanzen',
+  'hobbies',
+  'psychologie',
 ];
 
 export const MIN_PLAYER_LIVES = 1;
@@ -382,13 +412,25 @@ export const BASE_AVATAR_IDS = [
   'cat',
   'bird',
   'bug',
+  'sailboat',
+  'paw_print',
+  'rabbit',
+  'leaf',
 ] as const;
 
 export const UNLOCKABLE_AVATAR_IDS = [
   'orca_crown',
   'narwhal_star',
+  'kraken_king',
+  'manta_ray',
   'crown',
   'gem',
+  'ship',
+  'moon',
+  'snowflake',
+  'rocket',
+  'swords',
+  'skull',
 ] as const;
 
 export const AVATAR_IDS = [...BASE_AVATAR_IDS, ...UNLOCKABLE_AVATAR_IDS] as const;
@@ -399,18 +441,35 @@ export type PetId =
   | 'pet_baby_seal'
   | 'pet_sea_otter'
   | 'pet_dumbo_octopus'
-  | 'pet_golden_axolotl';
+  | 'pet_golden_axolotl'
+  | 'pet_penguin_chick'
+  | 'pet_pufferfish'
+  | 'pet_seahorse'
+  | 'pet_moon_jelly';
 
 export type AvatarAnimationId =
   | 'glow_pulse'
   | 'gold_shimmer'
   | 'aurora_ring'
-  | 'bubble_bob';
+  | 'bubble_bob'
+  | 'coral_pulse'
+  | 'radar_sweep'
+  | 'ice_shimmer'
+  | 'frost_orbit'
+  | 'supernova_halo';
 
-export type AvatarFrameId = 'frame_gold' | 'frame_prism';
+export type AvatarFrameId =
+  | 'frame_gold'
+  | 'frame_prism'
+  | 'frame_coral'
+  | 'frame_emerald'
+  | 'frame_frost'
+  | 'frame_abyss'
+  | 'frame_imperial';
 
 export type RewardKind = 'icon' | 'pet' | 'animation' | 'frame';
 export type RewardRarity = 'selten' | 'episch' | 'legendaer';
+export type RewardSource = 'scratch' | 'wheel' | 'battle_pass' | 'any';
 
 export interface RewardDefinition {
   id: string;
@@ -419,21 +478,33 @@ export interface RewardDefinition {
   label: string;
   description: string;
   rarity: RewardRarity;
+  source?: RewardSource;
+  battlePassTier?: number;
 }
 
 export type AchievementId =
   | 'first_match'
+  | 'games_10'
+  | 'games_25'
   | 'first_win'
   | 'five_wins'
+  | 'wins_15'
   | 'words_25'
   | 'words_100'
+  | 'words_300'
   | 'krillion_hit'
+  | 'krillion_5'
   | 'streak_5'
+  | 'streak_10'
   | 'depth_10k'
   | 'clutch_save'
   | 'team_win'
+  | 'team_wins_5'
   | 'first_friend'
-  | 'joker_5';
+  | 'friends_3'
+  | 'joker_5'
+  | 'wheel_spins_7'
+  | 'quests_10';
 
 export interface AchievementDefinition {
   id: AchievementId;
@@ -450,7 +521,9 @@ export interface AchievementDefinition {
     | 'clutchSaves'
     | 'teamWins'
     | 'friendsCount'
-    | 'jokersUsed';
+    | 'jokersUsed'
+    | 'wheelSpins'
+    | 'questsCompleted';
 }
 
 export interface ScratchTicket {
@@ -474,6 +547,95 @@ export interface AccountStats {
   teamWins: number;
   clutchSaves: number;
   friendsCount: number;
+  wheelSpins: number;
+  questsCompleted: number;
+  ticketsScratched: number;
+}
+
+export type QuestFrequency = 'daily' | 'weekly';
+
+export type QuestMetric =
+  | 'games_played'
+  | 'games_won'
+  | 'correct_words'
+  | 'krillion_hits'
+  | 'jokers_used'
+  | 'team_wins'
+  | 'depth_5k'
+  | 'wheel_spins'
+  | 'tickets_scratched';
+
+export interface QuestDefinition {
+  key: string;
+  frequency: QuestFrequency;
+  title: string;
+  description: string;
+  metric: QuestMetric;
+  target: number;
+  xpReward: number;
+  ticketReward: number;
+}
+
+export interface PlayerQuestState {
+  id: string;
+  key: string;
+  periodKey: string;
+  frequency: QuestFrequency;
+  title: string;
+  description: string;
+  metric: QuestMetric;
+  target: number;
+  progress: number;
+  xpReward: number;
+  ticketReward: number;
+  claimed: boolean;
+  claimedAt?: number;
+}
+
+export type WheelWedgeKind = 'xp' | 'tickets' | 'ticket_xp' | 'star_xp' | 'special';
+
+export interface WheelWedgeDefinition {
+  id: string;
+  kind: WheelWedgeKind;
+  label: string;
+  shortLabel: string;
+  weight: number;
+  color: string;
+  accent: string;
+  xp?: number;
+  tickets?: number;
+  bonusStars?: number;
+}
+
+export interface WheelSpinResult {
+  wedgeIndex: number;
+  wedge: WheelWedgeDefinition;
+  reward?: RewardDefinition | null;
+  xpGained: number;
+  ticketsGained: number;
+  bonusStarsGained: number;
+  streakBonusTicket: boolean;
+  wheelStreak: number;
+  account: AccountPublic;
+}
+
+export interface BattlePassTierDefinition {
+  tier: number;
+  rewardId?: string;
+  tickets?: number;
+  label: string;
+  highlight?: boolean;
+}
+
+export interface PracticePromptPublic {
+  id: string;
+  category: CategoryId;
+  categoryLabel: string;
+  difficulty: Difficulty;
+  promptText: string;
+  constraintHint: string;
+  commonExamples: string[];
+  rareExamples: string[];
 }
 
 export interface AccountPublic {
@@ -492,6 +654,17 @@ export interface AccountPublic {
   achievements: AchievementId[];
   scratchTickets: ScratchTicket[];
   bonusStars: number;
+  xp: number;
+  level: number;
+  xpIntoLevel: number;
+  xpForNextLevel: number;
+  showLevelInGame: boolean;
+  lastWheelSpinDay?: string;
+  wheelStreak: number;
+  canSpinWheelToday: boolean;
+  quests: PlayerQuestState[];
+  battlePassSeasonId: string;
+  claimedBattlePassTiers: number[];
   stats: AccountStats;
   createdAt: number;
 }
@@ -513,6 +686,7 @@ export interface UserMiniProfile {
   equippedPet?: PetId;
   avatarAnimation?: AvatarAnimationId;
   avatarFrame?: AvatarFrameId;
+  level?: number;
 }
 
 export interface FriendSummary extends UserMiniProfile {
@@ -556,6 +730,7 @@ export interface PlayerInfo {
   equippedPet?: PetId;
   avatarAnimation?: AvatarAnimationId;
   avatarFrame?: AvatarFrameId;
+  level?: number;
   team?: TeamId;
   isHost: boolean;
   connected: boolean;

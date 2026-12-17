@@ -5,10 +5,12 @@ import type {
   AvatarFrameId,
   AvatarId,
   PetId,
+  PlayerQuestState,
   RewardDefinition,
   RoomInviteKind,
   SocialSnapshot,
   UserMiniProfile,
+  WheelSpinResult,
 } from '../shared/types.ts';
 import { apiUrl } from '../utils/api.ts';
 
@@ -24,6 +26,7 @@ export interface ProfileUpdatePatch {
   equippedPet?: PetId | null;
   avatarAnimation?: AvatarAnimationId | null;
   avatarFrame?: AvatarFrameId | null;
+  showLevelInGame?: boolean;
 }
 
 export interface ActionResult<T = unknown> {
@@ -554,6 +557,72 @@ export function useAuthAndSocial() {
     [postSocial]
   );
 
+  const spinWheel = useCallback(async (): Promise<ActionResult<WheelSpinResult>> => {
+    const res = await postSocial<WheelSpinResult & { error?: string }>(
+      { action: 'spin_wheel' },
+      'Glücksrad konnte nicht gedreht werden.'
+    );
+    if (!res.ok || !res.data) return { ok: false, error: res.error };
+    return { ok: true, data: res.data };
+  }, [postSocial]);
+
+  const claimQuest = useCallback(
+    async (
+      questId: string
+    ): Promise<ActionResult<{ quest: PlayerQuestState; xpGained: number; ticketsGained: number }>> => {
+      const res = await postSocial<{
+        quest: PlayerQuestState;
+        xpGained: number;
+        ticketsGained: number;
+        account?: AccountPublic;
+        error?: string;
+      }>({ action: 'claim_quest', questId }, 'Quest-Belohnung konnte nicht abgeholt werden.');
+      if (!res.ok || !res.data) return { ok: false, error: res.error };
+      return {
+        ok: true,
+        data: {
+          quest: res.data.quest,
+          xpGained: res.data.xpGained,
+          ticketsGained: res.data.ticketsGained,
+        },
+      };
+    },
+    [postSocial]
+  );
+
+  const claimBattlePassTier = useCallback(
+    async (
+      tier: number
+    ): Promise<
+      ActionResult<{
+        tier: number;
+        reward: RewardDefinition | null;
+        ticketsGained: number;
+        bonusStarsGained: number;
+      }>
+    > => {
+      const res = await postSocial<{
+        tier: number;
+        reward: RewardDefinition | null;
+        ticketsGained: number;
+        bonusStarsGained: number;
+        account?: AccountPublic;
+        error?: string;
+      }>({ action: 'claim_battle_pass', tier }, 'Battle-Pass-Stufe konnte nicht abgeholt werden.');
+      if (!res.ok || !res.data) return { ok: false, error: res.error };
+      return {
+        ok: true,
+        data: {
+          tier: res.data.tier,
+          reward: res.data.reward ?? null,
+          ticketsGained: res.data.ticketsGained,
+          bonusStarsGained: res.data.bonusStarsGained,
+        },
+      };
+    },
+    [postSocial]
+  );
+
   const pendingCount =
     (social?.incomingRequests.length ?? 0) + (social?.incomingInvites.length ?? 0);
 
@@ -582,5 +651,8 @@ export function useAuthAndSocial() {
     sendInvite,
     respondInvite,
     scratchTicket,
+    spinWheel,
+    claimQuest,
+    claimBattlePassTier,
   };
 }

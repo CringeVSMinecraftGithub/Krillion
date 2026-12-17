@@ -12,14 +12,17 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Trophy,
   UserPlus,
   X,
 } from 'lucide-react';
 import {
   ACHIEVEMENT_CATALOG,
+  ACHIEVEMENT_XP_REWARD,
   REWARD_BY_ID,
   REWARD_CATALOG,
   REWARD_RARITY_LABELS,
+  getRewardSourceLabel,
   hasUnlockedAnimation,
   hasUnlockedAvatar,
   hasUnlockedFrame,
@@ -55,6 +58,7 @@ interface AuthAndProfileViewProps {
   onUploadAvatar: (file: File) => Promise<ActionResult<AccountPublic>>;
   onRemoveAvatar: () => Promise<ActionResult<AccountPublic>>;
   onScratchTicket: (ticketId: string) => Promise<ScratchRevealResult>;
+  onOpenPass?: (tab?: 'pass' | 'quests' | 'wheel') => void;
   onNotify: (msg: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -79,6 +83,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
   onUploadAvatar,
   onRemoveAvatar,
   onScratchTicket,
+  onOpenPass,
   onNotify,
 }) => {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
@@ -292,7 +297,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
             {authMode === 'login' ? 'Anmelden' : 'Konto erstellen'}
           </h1>
           <p className="text-sm text-slate-400">
-            Speichere Statistiken, füge Freunde hinzu und rubbel Auszeichnungen frei.
+            Speichere Statistiken, füge Freunde hinzu, meistere Quests und rubbel Auszeichnungen frei.
           </p>
         </div>
 
@@ -496,6 +501,10 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
   ];
 
   const activeCustomUrl = account.useCustomAvatar ? account.customAvatarUrl : undefined;
+  const heroXpPct =
+    account.xpForNextLevel > 0
+      ? Math.min(100, Math.round((account.xpIntoLevel / account.xpForNextLevel) * 100))
+      : 0;
 
   return (
     <div className="max-w-5xl mx-auto w-full flex flex-col gap-6">
@@ -524,7 +533,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
               size="lg"
               glow
             />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-50 truncate">
                   {account.displayName}
@@ -537,10 +546,35 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                 )}
               </div>
               <p className="text-sm text-slate-400 font-mono">@{account.username}</p>
+              <div className="mt-2 flex flex-col gap-1 max-w-[240px]">
+                <div className="flex items-center justify-between gap-3 text-[11px] font-mono tabular-nums">
+                  <span className="font-bold text-[#00F5D4]">Lv. {account.level}</span>
+                  <span className="text-slate-400">
+                    {account.xpIntoLevel.toLocaleString('de-DE')}/
+                    {account.xpForNextLevel.toLocaleString('de-DE')} XP
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-[#00F5D4] transition-all duration-300"
+                    style={{ width: `${heroXpPct}%` }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenPass && (
+              <button
+                type="button"
+                onClick={() => onOpenPass('pass')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00F5D4] hover:bg-cyan-300 text-slate-950 text-xs font-extrabold transition-colors"
+              >
+                <Trophy className="w-3.5 h-3.5" />
+                <span>Battle Pass & Rad</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={uploadingAvatar}
@@ -654,7 +688,9 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
 
             {unscratchedTickets.length === 0 ? (
               <p className="text-sm text-slate-400 bg-[#0B1022] border border-slate-800 rounded-2xl p-5">
-                Aktuell keine offenen Rubbellose. Schalte Auszeichnungen frei, um neue Lose zu erhalten.
+                Aktuell keine offenen Rubbellose. Du erhältst neue Lose über Auszeichnungen (+
+                {ACHIEVEMENT_XP_REWARD} XP & 1 Los), das tägliche Glücksrad, die 3-Tage-Serie,
+                Wochenquests, den Battle Pass sowie alle 5 Partien und alle 3 Siege.
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -726,6 +762,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                       <img
                         src={PET_IMAGE_MAP[petId]}
                         alt={item.label}
+                        referrerPolicy="no-referrer"
                         className={`w-full h-full object-cover ${unlocked ? '' : 'grayscale opacity-45'}`}
                       />
                       {!unlocked && (
@@ -746,7 +783,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                           ? 'Aktiv · Klick zum Ablegen'
                           : unlocked
                             ? REWARD_RARITY_LABELS[item.rarity]
-                            : 'Über Rubbellos'}
+                            : getRewardSourceLabel(item)}
                       </span>
                     </div>
                   </button>
@@ -786,6 +823,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                         <img
                           src={imgSrc}
                           alt={item.label}
+                          referrerPolicy="no-referrer"
                           className={`w-full h-full object-cover ${unlocked ? '' : 'grayscale opacity-45'}`}
                         />
                       ) : (
@@ -800,7 +838,11 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-bold text-slate-100 truncate">{item.label}</div>
                       <div className={`text-[11px] font-semibold ${RARITY_COLOR[item.rarity]}`}>
-                        {equipped ? 'Aktiv' : unlocked ? REWARD_RARITY_LABELS[item.rarity] : 'Gesperrt'}
+                        {equipped
+                          ? 'Aktiv'
+                          : unlocked
+                            ? REWARD_RARITY_LABELS[item.rarity]
+                            : getRewardSourceLabel(item)}
                       </div>
                     </div>
                     {equipped && <Check className="w-4 h-4 text-[#00F5D4] shrink-0" />}
@@ -849,7 +891,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                             ? 'Aktiv'
                             : unlocked
                               ? REWARD_RARITY_LABELS[item.rarity]
-                              : 'Gesperrt'}
+                              : getRewardSourceLabel(item)}
                         </div>
                       </div>
                       {!unlocked ? (
@@ -901,7 +943,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                             ? 'Aktiv'
                             : unlocked
                               ? REWARD_RARITY_LABELS[item.rarity]
-                              : 'Gesperrt'}
+                              : getRewardSourceLabel(item)}
                         </div>
                       </div>
                       {!unlocked ? (
@@ -953,7 +995,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                       {clamped.toLocaleString('de-DE')}/{ach.target.toLocaleString('de-DE')}
                     </span>
                     <span className={done ? 'text-amber-300 font-semibold' : 'text-slate-500'}>
-                      {done ? 'Freigeschaltet' : '+1 Rubbellos'}
+                      {done ? 'Freigeschaltet' : `+${ACHIEVEMENT_XP_REWARD} XP · +1 Los`}
                     </span>
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
@@ -1025,6 +1067,33 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
             </div>
           )}
 
+          <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-800/80">
+            <div>
+              <div className="text-sm font-bold text-slate-100">Level im Spiel anzeigen</div>
+              <div className="text-xs text-slate-400">
+                Bestimme, ob andere Spieler dein aktuelles Level in Lobbys, Runden und der
+                Freundesliste sehen.
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={account.showLevelInGame}
+              onClick={() =>
+                void applyProfilePatch({ showLevelInGame: !account.showLevelInGame })
+              }
+              className={`w-12 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                account.showLevelInGame ? 'bg-[#00F5D4]' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`block w-5 h-5 rounded-full bg-slate-950 transition-transform ${
+                  account.showLevelInGame ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
           <div className="flex flex-col gap-2.5 pt-4 border-t border-slate-800/80">
             <span className="text-xs font-semibold text-slate-300">Spielerfarbe</span>
             <div className="flex flex-wrap gap-2">
@@ -1052,7 +1121,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
 
           <div className="flex flex-col gap-2.5 pt-4 border-t border-slate-800/80">
             <span className="text-xs font-semibold text-slate-300">Standard-Icons</span>
-            <div className="grid grid-cols-7 gap-2">
+            <div className="grid grid-cols-6 gap-2">
               {BASE_AVATAR_IDS.map((avatarId) => {
                 const imgSrc = AVATAR_IMAGE_MAP[avatarId];
                 const Icon = AVATAR_ICON_MAP[avatarId];
@@ -1074,7 +1143,7 @@ export const AuthAndProfileView: React.FC<AuthAndProfileViewProps> = ({
                     }`}
                   >
                     {imgSrc ? (
-                      <img src={imgSrc} alt="" className="w-full h-full object-cover" />
+                      <img src={imgSrc} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                     ) : (
                       Icon && <Icon className="w-4 h-4" />
                     )}

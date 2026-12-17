@@ -329,6 +329,97 @@
   will-change: transform;
 }
 
+.avatar-anim-coral_pulse {
+  position: relative;
+}
+
+.avatar-anim-coral_pulse::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  background: radial-gradient(circle, rgba(251, 113, 133, 0.58) 0%, rgba(255, 42, 133, 0) 70%);
+  pointer-events: none;
+  z-index: 0;
+  animation: avatar-glow-pulse 2.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes avatar-radar-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.78;
+  }
+  70% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+}
+
+.avatar-anim-radar_sweep {
+  position: relative;
+}
+
+.avatar-anim-radar_sweep::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid rgba(56, 189, 248, 0.8);
+  pointer-events: none;
+  z-index: 0;
+  animation: avatar-radar-ring 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.avatar-anim-ice_shimmer-inner::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  width: 55%;
+  background: linear-gradient(90deg, transparent, rgba(186, 230, 253, 0.82), transparent);
+  pointer-events: none;
+  animation: avatar-shimmer-sweep 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.avatar-anim-frost_orbit {
+  position: relative;
+}
+
+.avatar-anim-frost_orbit::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  background: conic-gradient(from 0deg, #34D399, #38BDF8, #BAE6FD, #0EA5E9, #34D399);
+  pointer-events: none;
+  z-index: 0;
+  animation: avatar-aurora-spin 4.8s linear infinite;
+  will-change: transform;
+}
+
+.avatar-anim-supernova_halo {
+  position: relative;
+}
+
+.avatar-anim-supernova_halo::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  background: conic-gradient(from 0deg, #FCD34D, #A855F7, #F472B6, #FBBF24, #FCD34D);
+  pointer-events: none;
+  z-index: 0;
+  filter: blur(0.6px);
+  animation: avatar-aurora-spin 4s linear infinite;
+  will-change: transform;
+}
+
 .animate-pet-bob {
   animation: pet-bob 2.4s ease-in-out infinite;
   will-change: transform;
@@ -342,6 +433,31 @@
 .avatar-frame-prism {
   border-color: #67E8F9 !important;
   box-shadow: 0 0 0 1.5px rgba(0, 245, 212, 0.65), 0 0 0 3.5px rgba(255, 42, 133, 0.5), 0 0 18px -2px rgba(0, 245, 212, 0.5);
+}
+
+.avatar-frame-coral {
+  border-color: #FB7185 !important;
+  box-shadow: 0 0 0 2px rgba(255, 42, 133, 0.52), 0 0 14px -2px rgba(251, 113, 133, 0.5);
+}
+
+.avatar-frame-emerald {
+  border-color: #34D399 !important;
+  box-shadow: 0 0 0 1.5px rgba(16, 185, 129, 0.65), 0 0 0 3.5px rgba(6, 95, 70, 0.65), 0 0 14px -2px rgba(52, 211, 153, 0.45);
+}
+
+.avatar-frame-frost {
+  border-color: #BAE6FD !important;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55), inset 0 0 8px rgba(224, 242, 254, 0.35), 0 0 16px -2px rgba(125, 211, 252, 0.55);
+}
+
+.avatar-frame-abyss {
+  border-color: #C084FC !important;
+  box-shadow: 0 0 0 1.5px rgba(168, 85, 247, 0.68), 0 0 0 3.5px rgba(49, 46, 129, 0.72), 0 0 16px -2px rgba(168, 85, 247, 0.52);
+}
+
+.avatar-frame-imperial {
+  border-color: #FEF08A !important;
+  box-shadow: 0 0 0 1.5px rgba(250, 204, 21, 0.8), 0 0 0 3.5px rgba(226, 232, 240, 0.55), 0 0 20px -2px rgba(251, 191, 36, 0.65);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -360,6 +476,11 @@
   .avatar-anim-aurora_ring::before,
   .avatar-anim-gold_shimmer-inner::after,
   .avatar-anim-bubble_bob,
+  .avatar-anim-coral_pulse::before,
+  .avatar-anim-radar_sweep::before,
+  .avatar-anim-ice_shimmer-inner::after,
+  .avatar-anim-frost_orbit::before,
+  .avatar-anim-supernova_halo::before,
   .animate-pet-bob {
     animation: none;
   }

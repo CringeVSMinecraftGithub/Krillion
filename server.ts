@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { getBearerToken, isAllowedAuthOrigin } from './api/_http.ts';
 import authHandler from './api/auth.ts';
 import avatarHandler from './api/avatar.ts';
+import practiceHandler from './api/practice.ts';
 import socialHandler from './api/social.ts';
 import { germanDict } from './server/germanDictionary.ts';
 import { ALL_PROMPTS_COUNT, warmupPromptVocabulary } from './server/promptBank.ts';
@@ -134,6 +135,10 @@ async function bootstrap() {
 
   app.head('/api/avatar', async (req, res) => {
     await avatarHandler(req as unknown as Parameters<typeof avatarHandler>[0], res);
+  });
+
+  app.all('/api/practice', async (req, res) => {
+    await practiceHandler(req as unknown as Parameters<typeof practiceHandler>[0], res);
   });
 
   app.get('/api/rooms', (_req, res) => {

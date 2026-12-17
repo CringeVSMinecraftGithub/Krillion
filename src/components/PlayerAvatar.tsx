@@ -10,8 +10,18 @@ import {
   Flame,
   Gem,
   Ghost,
+  Leaf,
+  Moon,
+  PawPrint,
+  Rabbit,
+  Rocket,
+  Sailboat,
   Shell,
+  Ship,
+  Skull,
+  Snowflake,
   Sparkles,
+  Swords,
   Turtle,
   Waves,
   type LucideIcon,
@@ -51,8 +61,18 @@ export const AVATAR_ICON_MAP: Partial<Record<AvatarId, LucideIcon>> = {
   cat: Cat,
   bird: Bird,
   bug: Bug,
+  sailboat: Sailboat,
+  paw_print: PawPrint,
+  rabbit: Rabbit,
+  leaf: Leaf,
   crown: Crown,
   gem: Gem,
+  ship: Ship,
+  moon: Moon,
+  snowflake: Snowflake,
+  rocket: Rocket,
+  swords: Swords,
+  skull: Skull,
 };
 
 export const AVATAR_LABELS: Record<AvatarId, string> = {
@@ -70,10 +90,22 @@ export const AVATAR_LABELS: Record<AvatarId, string> = {
   cat: 'Katze',
   bird: 'Vogel',
   bug: 'Krill',
+  sailboat: 'Segelboot',
+  paw_print: 'Pfote',
+  rabbit: 'Hase',
+  leaf: 'Blatt',
   orca_crown: 'Kronen-Orca',
   narwhal_star: 'Sternen-Narwal',
+  kraken_king: 'Kraken-König',
+  manta_ray: 'Sternen-Manta',
   crown: 'Tiefsee-Krone',
   gem: 'Meereskristall',
+  ship: 'Geisterschiff',
+  moon: 'Tiefseemond',
+  snowflake: 'Eiskristall',
+  rocket: 'Tauchkapsel',
+  swords: 'Duell-Klingen',
+  skull: 'Piraten-Emblem',
 };
 
 interface PlayerAvatarProps {
@@ -154,24 +186,34 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
     !imgSrc && avatar && avatar in AVATAR_ICON_MAP ? AVATAR_ICON_MAP[avatar as AvatarId] : undefined;
   const dims = SIZE_CLASSES[size];
 
-  const outerAnimClass =
-    avatarAnimation === 'glow_pulse'
-      ? 'avatar-anim-glow_pulse'
-      : avatarAnimation === 'aurora_ring'
-        ? 'avatar-anim-aurora_ring'
-        : avatarAnimation === 'bubble_bob'
-          ? 'avatar-anim-bubble_bob'
-          : '';
+  const outerAnimMap: Partial<Record<AvatarAnimationId, string>> = {
+    glow_pulse: 'avatar-anim-glow_pulse',
+    aurora_ring: 'avatar-anim-aurora_ring',
+    bubble_bob: 'avatar-anim-bubble_bob',
+    coral_pulse: 'avatar-anim-coral_pulse',
+    radar_sweep: 'avatar-anim-radar_sweep',
+    frost_orbit: 'avatar-anim-frost_orbit',
+    supernova_halo: 'avatar-anim-supernova_halo',
+  };
+  const outerAnimClass = (avatarAnimation && outerAnimMap[avatarAnimation]) || '';
 
   const innerAnimClass =
-    avatarAnimation === 'gold_shimmer' ? 'avatar-anim-gold_shimmer-inner' : '';
-
-  const frameClass =
-    avatarFrame === 'frame_gold'
-      ? 'avatar-frame-gold'
-      : avatarFrame === 'frame_prism'
-        ? 'avatar-frame-prism'
+    avatarAnimation === 'gold_shimmer'
+      ? 'avatar-anim-gold_shimmer-inner'
+      : avatarAnimation === 'ice_shimmer'
+        ? 'avatar-anim-ice_shimmer-inner'
         : '';
+
+  const frameMap: Partial<Record<AvatarFrameId, string>> = {
+    frame_gold: 'avatar-frame-gold',
+    frame_prism: 'avatar-frame-prism',
+    frame_coral: 'avatar-frame-coral',
+    frame_emerald: 'avatar-frame-emerald',
+    frame_frost: 'avatar-frame-frost',
+    frame_abyss: 'avatar-frame-abyss',
+    frame_imperial: 'avatar-frame-imperial',
+  };
+  const frameClass = (avatarFrame && frameMap[avatarFrame]) || '';
 
   const canRenderPet = Boolean(
     showPet && equippedPet && dims.pet && equippedPet in PET_IMAGE_MAP
@@ -196,6 +238,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
             src={imgSrc}
             alt=""
             draggable={false}
+            referrerPolicy="no-referrer"
             onError={useCustom ? () => setCustomFailed(true) : undefined}
             className="w-full h-full object-cover select-none"
           />
@@ -214,6 +257,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
             src={PET_IMAGE_MAP[equippedPet]}
             alt={PET_LABELS[equippedPet]}
             draggable={false}
+            referrerPolicy="no-referrer"
             className="w-full h-full object-cover select-none"
           />
         </span>
