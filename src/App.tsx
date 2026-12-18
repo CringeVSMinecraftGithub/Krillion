@@ -1,21 +1,14 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   ArrowRight,
-  Compass,
   Gift,
-  Heart,
   Lock,
   LogIn,
   Mail,
-  Plus,
   Users,
   Volume2,
   VolumeX,
-  Zap,
 } from 'lucide-react';
-import backdropImg from './assets/images/abyss_ocean_backdrop_1797245063867.jpg';
-import emblemImg from './assets/images/krill_diver_emblem_1797245067554.jpg';
 import { OceanAtmosphere } from './components/OceanAtmosphere.tsx';
 import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton.tsx';
 import { PlayerAvatar } from './components/PlayerAvatar.tsx';
@@ -115,6 +108,9 @@ export default function App() {
     respondInvite,
     scratchTicket,
     spinWheel,
+    playShellGame,
+    openChest,
+    buyScratchTicket,
     claimQuest,
     claimBattlePassTier,
   } = useAuthAndSocial();
@@ -151,8 +147,6 @@ export default function App() {
     soundFX.muted = initial;
     return initial;
   });
-  const [emblemBroken, setEmblemBroken] = useState(false);
-  const [backdropBroken, setBackdropBroken] = useState(false);
   const [inviteHandled, setInviteHandled] = useState(false);
 
   const invitePrefilledRef = useRef(false);
@@ -228,6 +222,8 @@ export default function App() {
       account.equippedPet ?? '',
       account.avatarAnimation ?? '',
       account.avatarFrame ?? '',
+      account.equippedTitle ?? '',
+      account.equippedBanner ?? '',
       String(account.showLevelInGame),
       String(account.level),
     ].join('|');
@@ -402,7 +398,8 @@ export default function App() {
       BATTLE_PASS_TIERS.filter(
         (t) => account.level >= t.tier && !account.claimedBattlePassTiers.includes(t.tier)
       ).length +
-      (account.canSpinWheelToday ? 1 : 0)
+      (account.canSpinWheelToday ? 1 : 0) +
+      (account.canPlayShellGameToday ? 1 : 0)
     : 0;
   const isRoomsHub = tab === 'public' || tab === 'leaderboard' || tab === 'rules';
   const isNavActive = (id: TopNavId) => (id === 'public' ? isRoomsHub : tab === id);
@@ -469,10 +466,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setTab('profile')}
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   tab === 'profile'
-                    ? 'bg-[#00F5D4]/15 border-[#00F5D4]/60 text-[#00F5D4]'
-                    : 'bg-[#0B1022] border-slate-700 hover:border-slate-500 text-slate-100'
+                    ? 'bg-[#00F5D4]/12 border-[#00F5D4]/50 text-[#00F5D4]'
+                    : 'bg-transparent border-slate-800 hover:border-slate-600 text-slate-100'
                 }`}
               >
                 <PlayerAvatar
@@ -679,6 +676,9 @@ export default function App() {
               initialSubTab={passSubTab}
               onGoToProfile={() => setTab('profile')}
               onSpinWheel={spinWheel}
+              onPlayShellGame={playShellGame}
+              onOpenChest={openChest}
+              onBuyScratchTicket={buyScratchTicket}
               onClaimQuest={claimQuest}
               onClaimBattlePassTier={claimBattlePassTier}
               onUpdateProfile={updateProfile}
@@ -754,219 +754,120 @@ export default function App() {
             <RulesView />
           </Suspense>
         ) : (
-          <div className="max-w-5xl mx-auto w-full flex flex-col gap-7">
-            {/* Compact Neon Hero Arena */}
-            <motion.section
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.35 }}
-              className="relative rounded-3xl overflow-hidden border border-cyan-500/20 bg-[#0B1022]"
-            >
-              {!backdropBroken && (
-                <img
-                  src={backdropImg}
-                  alt="Tiefsee"
-                  referrerPolicy="no-referrer"
-                  onError={() => setBackdropBroken(true)}
-                  className="absolute inset-0 w-full h-full object-cover opacity-40 pointer-events-none"
-                />
+          <div className="max-w-3xl mx-auto w-full pt-4 sm:pt-10 flex flex-col gap-8">
+            <section className="text-center flex flex-col items-center gap-3">
+              <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-slate-50 text-balance">
+                Denk schnell. Schreib selten.
+              </h1>
+              <p className="text-sm sm:text-base text-slate-400 max-w-md">
+                Das Wortspiel gegen die Uhr — solo oder im Team für 2 bis 12 Spieler.
+              </p>
+            </section>
+
+            <section className="rounded-3xl bg-[#0B1022]/85 border border-slate-800/80 p-6 sm:p-8 flex flex-col gap-6">
+              {joinCodeInput && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
+                  <span className="text-sm text-slate-200">
+                    Einladung für Raum{' '}
+                    <strong className="font-mono text-[#00F5D4]">{joinCodeInput}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInviteHandled(true);
+                      joinRoom(joinCodeInput, nameInput.trim() || account?.displayName || 'Spieler');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#00F5D4] hover:bg-cyan-300 text-slate-950 font-bold text-xs transition-colors active:scale-[0.98] cursor-pointer"
+                  >
+                    Direkt beitreten
+                  </button>
+                </div>
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-[#050814] via-[#050814]/80 to-[#050814]/45 pointer-events-none" />
 
-              <div className="relative z-10 p-6 sm:p-10 flex flex-col gap-7">
-                <div className="flex items-center gap-4">
-                  <motion.div
-                    whileHover={{ rotate: 6, scale: 1.05 }}
-                    className="w-16 h-16 rounded-2xl overflow-hidden border border-[#00F5D4]/40 neon-card-cyan bg-[#070B18] shrink-0 flex items-center justify-center"
-                  >
-                    {!emblemBroken ? (
-                      <img
-                        src={emblemImg}
-                        alt="KrillTiefe"
-                        referrerPolicy="no-referrer"
-                        onError={() => setEmblemBroken(true)}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Compass className="w-8 h-8 text-[#00F5D4]" />
-                    )}
-                  </motion.div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="home-player-name" className="text-xs font-medium text-slate-400">
+                  Dein Name
+                </label>
+                <input
+                  id="home-player-name"
+                  type="text"
+                  maxLength={22}
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder="Name eingeben…"
+                  className="w-full h-11 rounded-xl bg-[#070B18] border border-slate-800 focus:border-[#00F5D4] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none transition-colors"
+                />
+              </div>
 
-                  <div>
-                    <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-50 text-balance">
-                      Denk schnell. Schreib selten.
-                    </h1>
-                    <p className="text-sm text-slate-300 mt-1">
-                      Solo oder im Team gegen die Uhr · 2–12 Spieler
-                    </p>
-                  </div>
-                </div>
-
-                {joinCodeInput && (
-                  <div className="rounded-2xl bg-[#00F5D4]/10 border border-[#00F5D4]/40 p-3.5 flex items-center justify-between gap-3">
-                    <span className="text-sm font-semibold text-cyan-100">
-                      Einladung: <strong className="font-mono text-[#00F5D4]">{joinCodeInput}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInviteHandled(true);
-                        joinRoom(joinCodeInput, nameInput.trim() || account?.displayName || 'Spieler');
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[#00F5D4] text-slate-950 font-extrabold text-xs"
-                    >
-                      Beitreten
-                    </button>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  {/* Create Card */}
-                  <form
-                    onSubmit={handleCreateRoom}
-                    className="bg-[#0B1022]/90 border border-cyan-500/25 rounded-2xl p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="flex flex-col gap-3.5">
-                      <div className="flex items-center justify-between">
-                        <h2 className="text-lg font-bold text-slate-50">Raum erstellen</h2>
-                        <Plus className="w-4 h-4 text-[#00F5D4]" />
-                      </div>
-
-                      <input
-                        type="text"
-                        maxLength={22}
-                        value={nameInput}
-                        onChange={(e) => setNameInput(e.target.value)}
-                        placeholder="Dein Name..."
-                        className="w-full rounded-xl bg-[#070B18] border border-slate-700 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#00F5D4]"
-                      />
-
-                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#070B18] rounded-xl border border-slate-800">
-                        <button
-                          type="button"
-                          onClick={() => setCreatePrivate(true)}
-                          className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 ${
-                            createPrivate
-                              ? 'bg-[#00F5D4]/20 text-[#00F5D4]'
-                              : 'text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Privat</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCreatePrivate(false)}
-                          className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 ${
-                            !createPrivate
-                              ? 'bg-[#00F5D4]/20 text-[#00F5D4]'
-                              : 'text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          <Users className="w-3.5 h-3.5" />
-                          <span>Öffentlich</span>
-                        </button>
-                      </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-5 border-t border-slate-800/80">
+                <form onSubmit={handleCreateRoom} className="flex flex-col justify-between gap-4">
+                  <div className="flex flex-col gap-3">
+                    <h2 className="text-base font-bold text-slate-100">Neue Lobby</h2>
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#070B18] rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => setCreatePrivate(true)}
+                        className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          createPrivate
+                            ? 'bg-slate-800 text-slate-50'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Privat</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCreatePrivate(false)}
+                        className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          !createPrivate
+                            ? 'bg-slate-800 text-slate-50'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>Öffentlich</span>
+                      </button>
                     </div>
+                  </div>
 
-                    <motion.button
-                      whileHover={{ scale: 1.01 }}
-                      whileTap={{ scale: 0.98 }}
-                      type="submit"
-                      disabled={!connected}
-                      className="w-full py-3 rounded-xl bg-gradient-to-r from-[#00F5D4] to-cyan-400 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20"
-                    >
-                      <span>Lobby starten</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </motion.button>
-                  </form>
-
-                  {/* Join Card */}
-                  <form
-                    onSubmit={handleJoinRoom}
-                    className="bg-[#0B1022]/90 border border-pink-500/25 rounded-2xl p-5 flex flex-col justify-between gap-4"
+                  <button
+                    type="submit"
+                    disabled={!connected}
+                    className="w-full h-11 rounded-xl bg-[#00F5D4] hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition-colors active:scale-[0.98] cursor-pointer"
                   >
-                    <div className="flex flex-col gap-3.5">
-                      <div className="flex items-center justify-between">
-                        <h2 className="text-lg font-bold text-slate-50">Mit Code beitreten</h2>
-                        <Zap className="w-4 h-4 text-[#FF2A85]" />
-                      </div>
+                    <span>Lobby starten</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </form>
 
-                      <input
-                        type="text"
-                        maxLength={8}
-                        value={joinCodeInput}
-                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                        placeholder="Raumcode (z. B. KRL742)"
-                        className="w-full rounded-xl bg-[#070B18] border border-slate-700 px-3.5 py-2.5 text-base font-mono tracking-widest uppercase text-[#00F5D4] placeholder:text-slate-500 placeholder:tracking-normal placeholder:normal-case placeholder:font-sans focus:outline-none focus:border-[#FF2A85]"
-                      />
-                    </div>
+                <form
+                  onSubmit={handleJoinRoom}
+                  className="flex flex-col justify-between gap-4 md:border-l md:border-slate-800/80 md:pl-6"
+                >
+                  <div className="flex flex-col gap-3">
+                    <h2 className="text-base font-bold text-slate-100">Mit Code beitreten</h2>
+                    <input
+                      type="text"
+                      maxLength={8}
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      placeholder="z. B. KRL742"
+                      className="w-full h-10 rounded-xl bg-[#070B18] border border-slate-800 focus:border-[#00F5D4] px-3.5 text-sm font-mono tracking-widest uppercase text-[#00F5D4] placeholder:text-slate-500 placeholder:tracking-normal placeholder:normal-case placeholder:font-sans focus:outline-none transition-colors"
+                    />
+                  </div>
 
-                    <motion.button
-                      whileHover={{ scale: 1.01 }}
-                      whileTap={{ scale: 0.98 }}
-                      type="submit"
-                      disabled={!connected || !joinCodeInput.trim()}
-                      className="w-full py-3 rounded-xl bg-[#FF2A85] hover:bg-pink-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-extrabold text-sm flex items-center justify-center gap-2"
-                    >
-                      <span>Beitreten</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </motion.button>
-                  </form>
-                </div>
+                  <button
+                    type="submit"
+                    disabled={!connected || !joinCodeInput.trim()}
+                    className="w-full h-11 rounded-xl bg-[#070B18] hover:bg-slate-800/90 border border-slate-700 hover:border-slate-500 disabled:opacity-45 text-slate-100 font-bold text-sm flex items-center justify-center gap-2 transition-colors active:scale-[0.98] cursor-pointer"
+                  >
+                    <span>Beitreten</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </form>
               </div>
-            </motion.section>
-
-            {/* Compact 3-Icon Quick Mechanics */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
-                <Zap className="w-5 h-5 text-[#00F5D4] shrink-0" />
-                <div>
-                  <div className="text-sm font-bold text-slate-100">Abwechselnd</div>
-                  <div className="text-xs text-slate-400">5–10s Zeit pro Zug, Enter-Weitertippen</div>
-                </div>
-              </div>
-              <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
-                <Heart className="w-5 h-5 text-[#FF2A85] shrink-0" />
-                <div>
-                  <div className="text-sm font-bold text-slate-100">Solo & Teamrunde</div>
-                  <div className="text-xs text-slate-400">Geteilte Leben & 30s Auszeit ab 3 Spielern</div>
-                </div>
-              </div>
-              <div className="bg-[#0B1022]/80 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
-                <Compass className="w-5 h-5 text-amber-300 shrink-0" />
-                <div>
-                  <div className="text-sm font-bold text-slate-100">Pass, Quests & Glücksrad</div>
-                  <div className="text-xs text-slate-400">XP, Rubbellose, Begleiter & 1v1-Bilanz</div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-slate-400">
-              <button
-                type="button"
-                onClick={() => setTab('practice')}
-                className="hover:text-[#00F5D4] transition-colors"
-              >
-                Übungsmodus
-              </button>
-              <span className="text-slate-700" aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => setTab('leaderboard')}
-                className="hover:text-[#00F5D4] transition-colors"
-              >
-                Rekorde
-              </button>
-              <span className="text-slate-700" aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => setTab('rules')}
-                className="hover:text-[#00F5D4] transition-colors"
-              >
-                Regeln
-              </button>
-            </div>
+            </section>
 
             <PWAInstallButton />
           </div>

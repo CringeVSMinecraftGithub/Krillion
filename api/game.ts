@@ -9,8 +9,8 @@ import { RATE_LIMIT_ERROR_MESSAGE, checkRateLimit, getClientIp } from '../server
 import { isEphemeralServerlessStorage } from '../server/storage.ts';
 import {
   applyCors,
-  getBearerToken,
   getQueryParam,
+  getSessionToken,
   handleApiError,
   readJsonBody,
   sendJson,
@@ -107,7 +107,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         }
       }
 
-      const authToken = getBearerToken(req) ?? (typeof body.authToken === 'string' ? body.authToken : undefined);
+      const authToken = getSessionToken(req) ?? (typeof body.authToken === 'string' ? body.authToken : undefined);
 
       if (type === 'create_room') {
         const { room, playerId } = await createStoredRoom(

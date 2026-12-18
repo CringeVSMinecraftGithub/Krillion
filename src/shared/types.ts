@@ -39,6 +39,11 @@ export type CategoryId =
   | 'pflanzen'
   | 'hobbies'
   | 'psychologie'
+  | 'kueche'
+  | 'film'
+  | 'meer'
+  | 'urlaub'
+  | 'wirtschaft'
   | 'eigene';
 
 export const CATEGORY_LABELS: Record<CategoryId, string> = {
@@ -76,6 +81,11 @@ export const CATEGORY_LABELS: Record<CategoryId, string> = {
   pflanzen: 'Pflanzen & Garten',
   hobbies: 'Hobbys & Handwerk',
   psychologie: 'Gefühle & Charakter',
+  kueche: 'Kochen & Backen',
+  film: 'Filme & Serien',
+  meer: 'Meer & Ozean',
+  urlaub: 'Urlaub & Camping',
+  wirtschaft: 'Geld & Wirtschaft',
   eigene: 'Eigene Aufgaben',
 };
 
@@ -114,6 +124,11 @@ export const PLAYABLE_CATEGORIES: CategoryId[] = [
   'pflanzen',
   'hobbies',
   'psychologie',
+  'kueche',
+  'film',
+  'meer',
+  'urlaub',
+  'wirtschaft',
 ];
 
 export const MIN_PLAYER_LIVES = 1;
@@ -135,6 +150,7 @@ export interface TeamState {
   extraTurnsOwed: number;
   timePenaltyMs: number;
   doublePointsActive: boolean;
+  inkedTurn?: number;
 }
 
 export interface RoomSettings {
@@ -198,7 +214,15 @@ export type JokerType =
   | 'double_points'
   | 'swap_prompt'
   | 'reverse_order'
-  | 'point_steal';
+  | 'point_steal'
+  | 'boomerang'
+  | 'ink_cloud'
+  | 'chaos_shuffle'
+  | 'robin_hood'
+  | 'lucky_dip'
+  | 'joker_heist'
+  | 'earthquake'
+  | 'time_freeze';
 
 export interface JokerDefinition {
   type: JokerType;
@@ -325,6 +349,78 @@ export const JOKER_CATALOG: Record<JokerType, JokerDefinition> = {
     requiresTarget: true,
     accent: 'amber',
   },
+  boomerang: {
+    type: 'boomerang',
+    label: 'Bumerang',
+    shortHint: 'Zurückwerfen',
+    description: 'Schleudert deinen Zug sofort zurück an die Person, die gerade vor dir dran war.',
+    requiresOwnTurn: true,
+    requiresTarget: false,
+    accent: 'orange',
+  },
+  ink_cloud: {
+    type: 'ink_cloud',
+    label: 'Tintenwolke',
+    shortHint: 'Wörter verdecken',
+    description: 'Verdeckt einer Person für ihren nächsten Zug alle bereits genannten Wörter.',
+    requiresOwnTurn: false,
+    requiresTarget: true,
+    accent: 'indigo',
+  },
+  chaos_shuffle: {
+    type: 'chaos_shuffle',
+    label: 'Salatschleuder',
+    shortHint: 'Zufalls-Reihenfolge',
+    description: 'Würfelt die Spielreihenfolge komplett neu durcheinander (ab 3 aktiven Spielern).',
+    requiresOwnTurn: false,
+    requiresTarget: false,
+    accent: 'fuchsia',
+  },
+  robin_hood: {
+    type: 'robin_hood',
+    label: 'Robin Hood',
+    shortHint: 'Umverteilen',
+    description: 'Nimmt der Führung bis zu 400 m ab und teilt sie gerecht auf dich und das Schlusslicht auf.',
+    requiresOwnTurn: false,
+    requiresTarget: false,
+    accent: 'emerald',
+  },
+  lucky_dip: {
+    type: 'lucky_dip',
+    label: 'Wundertüte',
+    shortHint: 'Überraschung!',
+    description: 'Zufälliger Effekt: +400 m Schatz, +6 Sek. Turbo-Zeit – oder ein alter Stiefel (−100 m)!',
+    requiresOwnTurn: true,
+    requiresTarget: false,
+    accent: 'amber',
+  },
+  joker_heist: {
+    type: 'joker_heist',
+    label: 'Taschendieb',
+    shortHint: 'Joker klauen',
+    description: 'Schnappt sich heimlich einen zufälligen Joker von einer gewählten Person.',
+    requiresOwnTurn: false,
+    requiresTarget: true,
+    accent: 'fuchsia',
+  },
+  earthquake: {
+    type: 'earthquake',
+    label: 'Seebeben',
+    shortHint: 'Alle −150 m',
+    description: 'Schüttelt die Arena durch: Alle Gegner verlieren 150 m Tiefe – du bleibst verschont.',
+    requiresOwnTurn: false,
+    requiresTarget: false,
+    accent: 'orange',
+  },
+  time_freeze: {
+    type: 'time_freeze',
+    label: 'Eiszeit',
+    shortHint: 'Uhr voll +3 s',
+    description: 'Setzt deine Uhr auf die volle Zugzeit zurück und legt 3 Extra-Sekunden oben drauf.',
+    requiresOwnTurn: true,
+    requiresTarget: false,
+    accent: 'sky',
+  },
 };
 
 export interface PlayerJoker {
@@ -431,6 +527,10 @@ export const UNLOCKABLE_AVATAR_IDS = [
   'rocket',
   'swords',
   'skull',
+  'shark_cyber',
+  'jelly_king',
+  'angelfish',
+  'angler_deep',
 ] as const;
 
 export const AVATAR_IDS = [...BASE_AVATAR_IDS, ...UNLOCKABLE_AVATAR_IDS] as const;
@@ -445,7 +545,11 @@ export type PetId =
   | 'pet_penguin_chick'
   | 'pet_pufferfish'
   | 'pet_seahorse'
-  | 'pet_moon_jelly';
+  | 'pet_moon_jelly'
+  | 'pet_hermit_crab'
+  | 'pet_starfish'
+  | 'pet_clownfish'
+  | 'pet_turtle_baby';
 
 export type AvatarAnimationId =
   | 'glow_pulse'
@@ -456,7 +560,10 @@ export type AvatarAnimationId =
   | 'radar_sweep'
   | 'ice_shimmer'
   | 'frost_orbit'
-  | 'supernova_halo';
+  | 'supernova_halo'
+  | 'ember_pulse'
+  | 'prism_wave'
+  | 'void_orbit';
 
 export type AvatarFrameId =
   | 'frame_gold'
@@ -465,11 +572,36 @@ export type AvatarFrameId =
   | 'frame_emerald'
   | 'frame_frost'
   | 'frame_abyss'
-  | 'frame_imperial';
+  | 'frame_imperial'
+  | 'frame_lava'
+  | 'frame_pearl'
+  | 'frame_nebula';
 
-export type RewardKind = 'icon' | 'pet' | 'animation' | 'frame';
+export type PlayerTitleId =
+  | 'title_diver'
+  | 'title_whisperer'
+  | 'title_shark'
+  | 'title_speed'
+  | 'title_pearl'
+  | 'title_captain'
+  | 'title_oracle'
+  | 'title_phantom'
+  | 'title_legend'
+  | 'title_emperor';
+
+export type ProfileBannerId =
+  | 'banner_reef'
+  | 'banner_midnight'
+  | 'banner_aurora'
+  | 'banner_volcano'
+  | 'banner_arctic'
+  | 'banner_sunken'
+  | 'banner_biolum'
+  | 'banner_abyssal';
+
+export type RewardKind = 'icon' | 'pet' | 'animation' | 'frame' | 'title' | 'banner';
 export type RewardRarity = 'selten' | 'episch' | 'legendaer';
-export type RewardSource = 'scratch' | 'wheel' | 'battle_pass' | 'any';
+export type RewardSource = 'scratch' | 'wheel' | 'battle_pass' | 'chest' | 'shell' | 'any';
 
 export interface RewardDefinition {
   id: string;
@@ -533,6 +665,9 @@ export interface ScratchTicket {
   scratched: boolean;
   rewardId?: string;
   bonusStar?: boolean;
+  dud?: boolean;
+  pearlsGained?: number;
+  xpGained?: number;
   scratchedAt?: number;
 }
 
@@ -592,7 +727,7 @@ export interface PlayerQuestState {
   claimedAt?: number;
 }
 
-export type WheelWedgeKind = 'xp' | 'tickets' | 'ticket_xp' | 'star_xp' | 'special';
+export type WheelWedgeKind = 'xp' | 'pearls' | 'tickets' | 'ticket_xp' | 'star_xp' | 'special';
 
 export interface WheelWedgeDefinition {
   id: string;
@@ -603,6 +738,7 @@ export interface WheelWedgeDefinition {
   color: string;
   accent: string;
   xp?: number;
+  pearls?: number;
   tickets?: number;
   bonusStars?: number;
 }
@@ -612,10 +748,46 @@ export interface WheelSpinResult {
   wedge: WheelWedgeDefinition;
   reward?: RewardDefinition | null;
   xpGained: number;
+  pearlsGained?: number;
   ticketsGained: number;
   bonusStarsGained: number;
   streakBonusTicket: boolean;
   wheelStreak: number;
+  account: AccountPublic;
+}
+
+export type ShellOutcomeKind = 'dud' | 'pearls' | 'ticket' | 'reward';
+
+export interface ShellOutcome {
+  kind: ShellOutcomeKind;
+  label: string;
+  pearls?: number;
+  tickets?: number;
+  reward?: RewardDefinition | null;
+}
+
+export interface ShellGameResult {
+  pickedIndex: number;
+  shells: ShellOutcome[];
+  picked: ShellOutcome;
+  pearlsGained: number;
+  ticketsGained: number;
+  reward?: RewardDefinition | null;
+  account: AccountPublic;
+}
+
+export type ChestTierId = 'coral' | 'abyss';
+
+export interface ChestOpenResult {
+  tier: ChestTierId;
+  cost: number;
+  kind: 'reward' | 'ticket' | 'pearls' | 'xp';
+  label: string;
+  reward?: RewardDefinition | null;
+  ticketsGained: number;
+  pearlsGained: number;
+  xpGained: number;
+  duplicateFallback?: boolean;
   account: AccountPublic;
 }
 
@@ -650,10 +822,13 @@ export interface AccountPublic {
   equippedPet?: PetId;
   avatarAnimation?: AvatarAnimationId;
   avatarFrame?: AvatarFrameId;
+  equippedTitle?: PlayerTitleId;
+  equippedBanner?: ProfileBannerId;
   unlockedRewards: string[];
   achievements: AchievementId[];
   scratchTickets: ScratchTicket[];
   bonusStars: number;
+  pearls: number;
   xp: number;
   level: number;
   xpIntoLevel: number;
@@ -662,11 +837,49 @@ export interface AccountPublic {
   lastWheelSpinDay?: string;
   wheelStreak: number;
   canSpinWheelToday: boolean;
+  lastShellGameDay?: string;
+  canPlayShellGameToday: boolean;
   quests: PlayerQuestState[];
   battlePassSeasonId: string;
   claimedBattlePassTiers: number[];
   stats: AccountStats;
+  isAdmin?: boolean;
+  banned?: boolean;
   createdAt: number;
+}
+
+export interface AdminAccountRow {
+  id: string;
+  username: string;
+  displayName: string;
+  color: string;
+  avatar: AvatarId;
+  customAvatarUrl?: string;
+  hasCustomAvatar: boolean;
+  level: number;
+  xp: number;
+  gamesPlayed: number;
+  gamesWon: number;
+  unscratchedTickets: number;
+  isAdmin: boolean;
+  isPrimaryAdmin: boolean;
+  banned: boolean;
+  createdAt: number;
+}
+
+export interface BlockedWordEntry {
+  key: string;
+  word: string;
+  addedAt: number;
+  addedBy: string;
+}
+
+export interface AdminOverviewPayload {
+  accounts: AdminAccountRow[];
+  leaderboard: PlayerStatsRecord[];
+  recentMatches: MatchHistoryRecord[];
+  blockedWords: BlockedWordEntry[];
+  storageMode: string;
 }
 
 export interface H2HRecord {
@@ -686,6 +899,8 @@ export interface UserMiniProfile {
   equippedPet?: PetId;
   avatarAnimation?: AvatarAnimationId;
   avatarFrame?: AvatarFrameId;
+  equippedTitle?: PlayerTitleId;
+  equippedBanner?: ProfileBannerId;
   level?: number;
 }
 
@@ -730,6 +945,7 @@ export interface PlayerInfo {
   equippedPet?: PetId;
   avatarAnimation?: AvatarAnimationId;
   avatarFrame?: AvatarFrameId;
+  equippedTitle?: PlayerTitleId;
   level?: number;
   team?: TeamId;
   isHost: boolean;
@@ -833,9 +1049,13 @@ export interface TurnEventNotice {
   autoCorrectedFrom?: string;
   wasDoubled?: boolean;
   jokerType?: JokerType;
+  stolenJokerType?: JokerType;
   targetPlayerId?: string;
   targetPlayerName?: string;
   stolenMeters?: number;
+  deltaMeters?: number;
+  outcomeText?: string;
+  remainingLives?: number;
   message?: string;
 }
 
@@ -876,6 +1096,7 @@ export interface RoomStatePayload {
   pausedRemainingMs?: number;
   currentPrompt?: RoundPromptPublic;
   usedWordsInRound: TurnWordEntry[];
+  inkBlinded?: boolean;
   lastTurnEvent?: TurnEventNotice;
   typingPreview?: TypingPreviewState;
   myAcceptedAnswers: MyRoundSubmission[];

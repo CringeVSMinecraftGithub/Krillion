@@ -4,7 +4,8 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { WebSocketServer } from 'ws';
-import { getBearerToken, isAllowedAuthOrigin } from './api/_http.ts';
+import { getSessionToken, isAllowedAuthOrigin } from './api/_http.ts';
+import adminHandler from './api/admin.ts';
 import authHandler from './api/auth.ts';
 import avatarHandler from './api/avatar.ts';
 import practiceHandler from './api/practice.ts';
@@ -34,18 +35,25 @@ async function bootstrap() {
       req.path === '/api/auth' ||
       req.path.startsWith('/api/auth/') ||
       req.path === '/api/social' ||
-      req.path.startsWith('/api/social/');
+      req.path.startsWith('/api/social/') ||
+      req.path === '/api/admin' ||
+      req.path.startsWith('/api/admin/');
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const allowed = Boolean(origin && isAllowedAuthOrigin(req, origin));
     if (isAuthRoute) {
-      if (origin && isAllowedAuthOrigin(req, origin)) {
+      if (allowed) {
         res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
       }
+    } else if (allowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
     } else {
       res.setHeader('Access-Control-Allow-Origin', origin || '*');
     }
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
@@ -127,6 +135,10 @@ async function bootstrap() {
 
   app.all('/api/social', async (req, res) => {
     await socialHandler(req as unknown as Parameters<typeof socialHandler>[0], res);
+  });
+
+  app.all('/api/admin', async (req, res) => {
+    await adminHandler(req as unknown as Parameters<typeof adminHandler>[0], res);
   });
 
   app.get('/api/avatar', async (req, res) => {
@@ -283,7 +295,7 @@ async function bootstrap() {
         }
       }
 
-      const authToken = getBearerToken(req) ?? (typeof body.authToken === 'string' ? body.authToken : undefined);
+      const authToken = getSessionToken(req) ?? (typeof body.authToken === 'string' ? body.authToken : undefined);
 
       if (type === 'create_room') {
         const state = await roomManager.createRoomHttp(

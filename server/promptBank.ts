@@ -17,6 +17,9 @@ import {
   type DictionaryAnalysis,
 } from './germanDictionary.ts';
 import { PROMPTS_CULTURE_SPORT } from './promptsCultureSport.ts';
+import { PROMPTS_EXPANDED_A } from './promptsExpandedA.ts';
+import { PROMPTS_EXPANDED_B } from './promptsExpandedB.ts';
+import { PROMPTS_EXPANDED_C } from './promptsExpandedC.ts';
 import { PROMPTS_FOOD_HOME } from './promptsFoodHome.ts';
 import { PROMPTS_INTERACTIVE_A } from './promptsInteractiveA.ts';
 import { PROMPTS_INTERACTIVE_B } from './promptsInteractiveB.ts';
@@ -25,9 +28,36 @@ import { PROMPTS_LIFE_FUN_B } from './promptsLifeFunB.ts';
 import { PROMPTS_NATURE_GEO, SHARED_WORD_POOLS } from './promptsNatureGeo.ts';
 import { PROMPTS_WORK_WORD } from './promptsWorkWord.ts';
 import type { PromptDefinition } from './promptTypes.ts';
-import { getSemanticCacheAsync, setSemanticCacheAsync } from './storage.ts';
+import { getSemanticCacheAsync, kvHGetAll, setSemanticCacheAsync } from './storage.ts';
 
 export type { PromptDefinition } from './promptTypes.ts';
+
+export const BLOCKED_WORDS_HASH_KEY = 'kt:blocked_words';
+const BLOCKED_WORDS_CACHE_TTL_MS = 15_000;
+let blockedWordsCache: { keys: Set<string>; loadedAt: number } | null = null;
+
+export function invalidateBlockedWordsCache(): void {
+  blockedWordsCache = null;
+}
+
+export function normalizeBlockedWordKey(raw: string): string {
+  return looseMatchKey(normalizeWhitespace(raw));
+}
+
+async function getBlockedWordKeys(): Promise<Set<string>> {
+  const now = Date.now();
+  if (blockedWordsCache && now - blockedWordsCache.loadedAt < BLOCKED_WORDS_CACHE_TTL_MS) {
+    return blockedWordsCache.keys;
+  }
+  try {
+    const raw = await kvHGetAll(BLOCKED_WORDS_HASH_KEY);
+    const keys = new Set<string>(Object.keys(raw));
+    blockedWordsCache = { keys, loadedAt: now };
+    return keys;
+  } catch {
+    return blockedWordsCache?.keys ?? new Set<string>();
+  }
+}
 
 const PROMPTS: PromptDefinition[] = [
   ...PROMPTS_NATURE_GEO,
@@ -38,6 +68,9 @@ const PROMPTS: PromptDefinition[] = [
   ...PROMPTS_LIFE_FUN_B,
   ...PROMPTS_INTERACTIVE_A,
   ...PROMPTS_INTERACTIVE_B,
+  ...PROMPTS_EXPANDED_A,
+  ...PROMPTS_EXPANDED_B,
+  ...PROMPTS_EXPANDED_C,
 ];
 
 const PROMPTS_BY_ID = new Map<string, PromptDefinition>();
@@ -710,6 +743,20 @@ export async function validateWordForPrompt(
     };
   }
 
+  const blockedKeys = await getBlockedWordKeys();
+  const rawBlockedKey = normalizeBlockedWordKey(trimmed);
+  if (rawBlockedKey && blockedKeys.has(rawBlockedKey)) {
+    return {
+      accepted: false,
+      word: trimmed,
+      normalizedWord: trimmed,
+      rarityTier: 'ungueltig',
+      points: 0,
+      depthMeters: 0,
+      reason: 'Dieses Wort wurde vom Admin gesperrt.',
+    };
+  }
+
   ensureGlobalVocabRegistered();
   const index = getPromptIndex(prompt);
   const allowMultiWord = prompt.mode === 'semantic' || prompt.allowMultiWord === true;
@@ -806,6 +853,18 @@ export async function validateWordForPrompt(
   }
 
   let normalized = normalizeWhitespace(analysis.normalizedWord);
+  const normBlockedKey = normalizeBlockedWordKey(normalized);
+  if (normBlockedKey && blockedKeys.has(normBlockedKey)) {
+    return {
+      accepted: false,
+      word: trimmed,
+      normalizedWord: normalized,
+      rarityTier: 'ungueltig',
+      points: 0,
+      depthMeters: 0,
+      reason: 'Dieses Wort wurde vom Admin gesperrt.',
+    };
+  }
 
   // Check Umlaut & ß rule AFTER obvious correction
   const umlautErr = checkUmlautPolicy(trimmed, normalized, settings);
@@ -1012,6 +1071,42 @@ export function getCategoryLabel(category: CategoryId): string {
 
 export function getPromptById(id: string): PromptDefinition | undefined {
   return PROMPTS_BY_ID.get(id);
+}
+
+export function getCategoryPromptCounts(): Partial<Record<CategoryId, number>> {
+  const counts: Partial<Record<CategoryId, number>> = {};
+  for (const p of PROMPTS) {
+    counts[p.category] = (counts[p.category] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export function getPracticePrompt(options?: {
+  category?: CategoryId | 'alle';
+  difficulty?: Difficulty | 'alle';
+  excludeId?: string;
+}): PromptDefinition {
+  const cat = options?.category && options.category !== 'alle' ? options.category : null;
+  const diff = options?.difficulty && options.difficulty !== 'alle' ? options.difficulty : null;
+  const excludeId = options?.excludeId?.trim() || '';
+
+  let pool = PROMPTS.filter((p) => {
+    if (cat && p.category !== cat) return false;
+    if (diff && p.difficulty !== diff) return false;
+    return true;
+  });
+  if (pool.length === 0 && cat) {
+    pool = PROMPTS.filter((p) => p.category === cat);
+  }
+  if (pool.length === 0 && diff) {
+    pool = PROMPTS.filter((p) => p.difficulty === diff);
+  }
+  if (pool.length === 0) {
+    pool = PROMPTS;
+  }
+  const filtered = excludeId && pool.length > 1 ? pool.filter((p) => p.id !== excludeId) : pool;
+  const chosen = filtered[Math.floor(Math.random() * filtered.length)] ?? PROMPTS[0];
+  return chosen;
 }
 
 export const ALL_PROMPTS_COUNT = PROMPTS.length;

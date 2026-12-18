@@ -28,6 +28,20 @@ export {
 
 export const EXTRA_TIME_JOKER_MS = 5000;
 export const MAX_TURN_REMAINING_MS = 35000;
+export const ROBIN_HOOD_POINTS = 40;
+export const LUCKY_DIP_TREASURE_POINTS = 40;
+export const LUCKY_DIP_BOOT_PENALTY_POINTS = 10;
+export const LUCKY_DIP_EXTRA_TIME_MS = 6000;
+export const EARTHQUAKE_POINTS = 15;
+export const TIME_FREEZE_BONUS_MS = 3000;
+
+export function shuffleArrayInPlace<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
 
 export function sanitizeTypingText(raw: unknown): string {
   return String(raw ?? '')
@@ -65,17 +79,25 @@ export function formatNotReadyError(unready: Array<{ name: string }>): string {
 }
 
 const JOKER_WEIGHTS: Array<{ type: JokerType; weight: number }> = [
-  { type: 'skip_pass', weight: 14 },
-  { type: 'hot_potato', weight: 11 },
-  { type: 'extra_time', weight: 15 },
-  { type: 'double_points', weight: 13 },
-  { type: 'double_turn', weight: 12 },
-  { type: 'time_pressure', weight: 12 },
-  { type: 'safe_round', weight: 10 },
-  { type: 'swap_prompt', weight: 10 },
-  { type: 'reverse_order', weight: 9 },
-  { type: 'point_steal', weight: 9 },
-  { type: 'extra_life', weight: 8 },
+  { type: 'skip_pass', weight: 12 },
+  { type: 'hot_potato', weight: 10 },
+  { type: 'extra_time', weight: 13 },
+  { type: 'double_points', weight: 12 },
+  { type: 'double_turn', weight: 11 },
+  { type: 'time_pressure', weight: 11 },
+  { type: 'safe_round', weight: 9 },
+  { type: 'swap_prompt', weight: 9 },
+  { type: 'reverse_order', weight: 8 },
+  { type: 'point_steal', weight: 8 },
+  { type: 'extra_life', weight: 7 },
+  { type: 'boomerang', weight: 10 },
+  { type: 'ink_cloud', weight: 11 },
+  { type: 'chaos_shuffle', weight: 8 },
+  { type: 'robin_hood', weight: 8 },
+  { type: 'lucky_dip', weight: 10 },
+  { type: 'joker_heist', weight: 9 },
+  { type: 'earthquake', weight: 8 },
+  { type: 'time_freeze', weight: 9 },
 ];
 
 export function rollRandomJokerType(options: {
@@ -89,12 +111,19 @@ export function rollRandomJokerType(options: {
       (entry.type === 'double_turn' ||
         entry.type === 'hot_potato' ||
         entry.type === 'time_pressure' ||
-        entry.type === 'point_steal') &&
+        entry.type === 'point_steal' ||
+        entry.type === 'boomerang' ||
+        entry.type === 'ink_cloud' ||
+        entry.type === 'robin_hood' ||
+        entry.type === 'joker_heist' ||
+        entry.type === 'earthquake') &&
       !options.allowDoubleTurn
     ) {
       return false;
     }
-    if (entry.type === 'reverse_order' && !options.allowReverseOrder) return false;
+    if ((entry.type === 'reverse_order' || entry.type === 'chaos_shuffle') && !options.allowReverseOrder) {
+      return false;
+    }
     if (entry.type === 'safe_round' && options.allowSafeRound === false) return false;
     if (entry.type === 'extra_life' && !options.allowExtraLife) return false;
     return true;
@@ -239,7 +268,7 @@ export function describeJokerUsage(
   playerName: string,
   jokerType: JokerType,
   targetPlayerName?: string,
-  extra?: { stolenMeters?: number; appliedImmediately?: boolean }
+  extra?: { stolenMeters?: number; appliedImmediately?: boolean; outcomeText?: string }
 ): string {
   const label = JOKER_CATALOG[jokerType].label;
   switch (jokerType) {
@@ -277,6 +306,34 @@ export function describeJokerUsage(
         ? `${playerName} klaut ${targetPlayerName} ${meters.toLocaleString('de-DE')} m!`
         : `${playerName} aktiviert Tiefenraub!`;
     }
+    case 'boomerang':
+      return targetPlayerName
+        ? `${playerName} schleudert den Bumerang direkt zurück an ${targetPlayerName}!`
+        : `${playerName} wirft den Bumerang zurück!`;
+    case 'ink_cloud':
+      return targetPlayerName
+        ? `${playerName} hüllt ${targetPlayerName} in eine Tintenwolke!`
+        : `${playerName} zündet eine Tintenwolke!`;
+    case 'chaos_shuffle':
+      return `${playerName} wirft die Salatschleuder an – neue Reihenfolge!`;
+    case 'robin_hood': {
+      const meters = extra?.stolenMeters ?? 0;
+      return targetPlayerName && meters > 0
+        ? `${playerName} (Robin Hood) nimmt ${targetPlayerName} ${meters.toLocaleString('de-DE')} m ab und verteilt um!`
+        : `${playerName} aktiviert Robin Hood!`;
+    }
+    case 'lucky_dip':
+      return extra?.outcomeText
+        ? `${playerName} öffnet die Wundertüte: ${extra.outcomeText}`
+        : `${playerName} öffnet eine Wundertüte!`;
+    case 'joker_heist':
+      return targetPlayerName
+        ? `${playerName} (Taschendieb) klaut ${targetPlayerName} einen Joker!`
+        : `${playerName} nutzt den Taschendieb!`;
+    case 'earthquake':
+      return `${playerName} löst ein Seebeben aus – alle Gegner −${EARTHQUAKE_POINTS * 10} m!`;
+    case 'time_freeze':
+      return `${playerName} zündet Eiszeit – volle Uhr +${Math.round(TIME_FREEZE_BONUS_MS / 1000)} Sek.!`;
   }
 }
 

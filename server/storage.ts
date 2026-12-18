@@ -111,6 +111,7 @@ interface RedisLikeClient {
   lpush(key: string, ...values: string[]): Promise<number>;
   ltrim(key: string, start: number, stop: number): Promise<unknown>;
   lrange(key: string, start: number, stop: number): Promise<string[]>;
+  lrem(key: string, count: number, value: string): Promise<number>;
   eval(script: string, numkeys: number, ...args: (string | number)[]): Promise<unknown>;
   on?(event: string, listener: (...args: unknown[]) => void): void;
   status?: string;
@@ -1003,6 +1004,105 @@ export async function getRecentMatchesAsync(limit = 15): Promise<MatchHistoryRec
   }
   const store = loadFallbackStore();
   return store.matches.slice(0, limit);
+}
+
+export async function clearPlayerBestWordAsync(playerKey: string): Promise<boolean> {
+  const key = playerKey.trim();
+  if (!key) return false;
+  const db = await getSqliteDb();
+  if (db) {
+    const res = db
+      .prepare('UPDATE player_stats SET best_single_word = ?, best_single_word_points = 0 WHERE player_key = ?')
+      .run('', key);
+    return Number(res.changes) > 0;
+  }
+  if (getKvRestConfig()) {
+    const raw = await kvRestCommand<string>(['HGET', 'kt:stats', key]);
+    if (!raw) return false;
+    const rec = JSON.parse(raw) as PlayerStatsRecord;
+    rec.bestSingleWord = '';
+    rec.bestSingleWordPoints = 0;
+    await kvRestCommand(['HSET', 'kt:stats', key, JSON.stringify(rec)]);
+    return true;
+  }
+  if (getRedisUrl()) {
+    const raw = await runRedis((c) => c.hget('kt:stats', key));
+    if (!raw) return false;
+    const rec = JSON.parse(raw) as PlayerStatsRecord;
+    rec.bestSingleWord = '';
+    rec.bestSingleWordPoints = 0;
+    await runRedis((c) => c.hset('kt:stats', key, JSON.stringify(rec)));
+    return true;
+  }
+  const store = loadFallbackStore();
+  if (!store.stats[key]) return false;
+  store.stats[key].bestSingleWord = '';
+  store.stats[key].bestSingleWordPoints = 0;
+  saveFallbackStore(store);
+  return true;
+}
+
+export async function deletePlayerStatsAsync(playerKey: string): Promise<void> {
+  const key = playerKey.trim();
+  if (!key) return;
+  const db = await getSqliteDb();
+  if (db) {
+    db.prepare('DELETE FROM player_stats WHERE player_key = ?').run(key);
+    return;
+  }
+  if (getKvRestConfig()) {
+    await kvRestCommand(['HDEL', 'kt:stats', key]);
+    return;
+  }
+  if (getRedisUrl()) {
+    await runRedis((c) => c.hdel('kt:stats', key));
+    return;
+  }
+  const store = loadFallbackStore();
+  delete store.stats[key];
+  saveFallbackStore(store);
+}
+
+export async function deleteMatchHistoryAsync(id: number): Promise<void> {
+  if (!Number.isFinite(id)) return;
+  const db = await getSqliteDb();
+  if (db) {
+    db.prepare('DELETE FROM match_history WHERE id = ?').run(id);
+    return;
+  }
+  if (getKvRestConfig()) {
+    const rawList = await kvRestCommand<string[]>(['LRANGE', 'kt:matches', 0, 199]);
+    const items = Array.isArray(rawList) ? rawList : [];
+    const target = items.find((s) => {
+      try {
+        return Number((JSON.parse(s) as MatchHistoryRecord).id) === id;
+      } catch {
+        return false;
+      }
+    });
+    if (target) {
+      await kvRestCommand(['LREM', 'kt:matches', 1, target]);
+    }
+    return;
+  }
+  if (getRedisUrl()) {
+    const rawList = await runRedis((c) => c.lrange('kt:matches', 0, 199));
+    const items = Array.isArray(rawList) ? rawList : [];
+    const target = items.find((s) => {
+      try {
+        return Number((JSON.parse(s) as MatchHistoryRecord).id) === id;
+      } catch {
+        return false;
+      }
+    });
+    if (target) {
+      await runRedis((c) => c.lrem('kt:matches', 1, target));
+    }
+    return;
+  }
+  const store = loadFallbackStore();
+  store.matches = store.matches.filter((m) => m.id !== id);
+  saveFallbackStore(store);
 }
 
 export async function listSavedPresetsAsync(): Promise<SavedPresetRecord[]> {

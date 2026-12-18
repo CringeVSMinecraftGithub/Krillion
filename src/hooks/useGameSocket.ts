@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AVATAR_IDS,
   PLAYER_COLORS,
   type AvatarId,
   type ClientToServerMessage,
@@ -10,6 +9,11 @@ import {
   type TypingPreviewState,
   type WordValidationResult,
 } from '../shared/types.ts';
+import {
+  DEFAULT_LOBBY_AVATAR,
+  LOBBY_BASE_AVATAR_SET,
+  UNLOCKABLE_AVATAR_SET,
+} from '../shared/progression.ts';
 import { apiUrl, getExternalServerUrl } from '../utils/api.ts';
 import { soundFX } from '../utils/sound.ts';
 
@@ -48,10 +52,15 @@ function getInitialPlayerColor(): string {
   return (PLAYER_COLORS as readonly string[]).includes(saved) ? saved : '';
 }
 
+function isAllowedLobbyAvatar(value: string): value is AvatarId {
+  return LOBBY_BASE_AVATAR_SET.has(value) || UNLOCKABLE_AVATAR_SET.has(value);
+}
+
 function getInitialPlayerAvatar(): AvatarId | '' {
   if (typeof window === 'undefined') return '';
   const saved = window.localStorage.getItem('krilltiefe_player_avatar') || '';
-  return (AVATAR_IDS as readonly string[]).includes(saved) ? (saved as AvatarId) : '';
+  if (!saved) return DEFAULT_LOBBY_AVATAR;
+  return isAllowedLobbyAvatar(saved) ? saved : DEFAULT_LOBBY_AVATAR;
 }
 
 function getSavedRoomCode(): string | null {
@@ -315,7 +324,7 @@ export function useGameSocket(options?: UseGameSocketOptions) {
         window.localStorage.setItem('krilltiefe_player_color', patch.color);
       }
     }
-    if (patch.avatar && (AVATAR_IDS as readonly string[]).includes(patch.avatar)) {
+    if (patch.avatar && isAllowedLobbyAvatar(patch.avatar)) {
       setPlayerAvatarState(patch.avatar);
       playerAvatarRef.current = patch.avatar;
       if (typeof window !== 'undefined') {
@@ -363,6 +372,7 @@ export function useGameSocket(options?: UseGameSocketOptions) {
       void fetch(apiUrl('/api/game'), {
         method: 'POST',
         cache: 'no-store',
+        credentials: 'include',
         headers: restoreHeaders,
         body: JSON.stringify({
           type: 'join_room',
@@ -645,7 +655,7 @@ export function useGameSocket(options?: UseGameSocketOptions) {
     if (!shouldHttpPoll) return;
 
     const intervalMs =
-      roomState?.phase === 'PLAYING' || roomState?.phase === 'COUNTDOWN' ? 450 : 1200;
+      roomState?.phase === 'PLAYING' || roomState?.phase === 'COUNTDOWN' ? 350 : 1100;
 
     const runPoll = async () => {
       if (document.hidden) return;
@@ -668,7 +678,10 @@ export function useGameSocket(options?: UseGameSocketOptions) {
           query.set('sinceVersion', String(sinceVersion));
           query.set('typingAt', String(typingAt));
         }
-        const res = await fetch(apiUrl(`/api/game?${query.toString()}`), { cache: 'no-store' });
+        const res = await fetch(apiUrl(`/api/game?${query.toString()}`), {
+          cache: 'no-store',
+          credentials: 'include',
+        });
         if (sessionEpochRef.current !== epoch || activeRoomCodeRef.current !== requestCode) {
           return;
         }
@@ -765,6 +778,7 @@ export function useGameSocket(options?: UseGameSocketOptions) {
         const res = await fetch(apiUrl('/api/game'), {
           method: 'POST',
           cache: 'no-store',
+          credentials: 'include',
           headers,
           body: JSON.stringify({
             ...safePayload,
