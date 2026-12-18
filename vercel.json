@@ -1,14 +1,39 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/**/*.ts": {
+    "api/*.ts": {
       "includeFiles": "node_modules/dictionary-de/**",
       "maxDuration": 15
     }
   },
   "rewrites": [
+    {
+      "source": "/api/health",
+      "destination": "/api/meta?route=health"
+    },
+    {
+      "source": "/api/rooms",
+      "destination": "/api/meta?route=rooms"
+    },
+    {
+      "source": "/api/leaderboard",
+      "destination": "/api/meta?route=leaderboard"
+    },
+    {
+      "source": "/api/stats/:playerKey",
+      "destination": "/api/meta?route=stats&playerKey=:playerKey"
+    },
+    {
+      "source": "/api/spellcheck-preview",
+      "destination": "/api/meta?route=spellcheck"
+    },
+    {
+      "source": "/api/presets/:id",
+      "destination": "/api/presets?id=:id"
+    },
     {
       "source": "/((?!api/|assets/|src/|manifest\\.webmanifest|sw\\.js|workbox-|registerSW\\.js|icon\\.svg|pwa-|apple-touch-icon\\.png|favicon\\.ico).*)",
       "destination": "/index.html"

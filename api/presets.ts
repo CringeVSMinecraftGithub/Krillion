@@ -32,7 +32,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     }
 
     if (req.method === 'DELETE') {
-      const id = Number(getQueryParam(req, 'id'));
+      const rawId = getQueryParam(req, 'id').trim();
+      const id = rawId ? Number(rawId) : Number.NaN;
       if (!Number.isFinite(id)) {
         sendJson(res, 400, { error: 'Ungültige Preset-ID.' });
         return;
